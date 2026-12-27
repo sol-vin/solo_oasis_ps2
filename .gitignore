@@ -1,0 +1,9 @@
+*.iso
+*.cbc
+*.cbcsym
+*.elf
+*.map.json
+/bin/
+/build/
+/lib/
+/.crystal/

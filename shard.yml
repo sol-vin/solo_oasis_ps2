@@ -1,0 +1,13 @@
+name: solo_oasis_ps2
+version: 1.0.0
+
+authors:
+  - sol.vin
+
+crystal: ">= 1.15.0"
+
+license: Proprietary
+description: |
+  Solo Oasis : Unlimited Places — PlayStation 2 port built on Citrine Engine.
+  Features code-first per-room contiguous DVD LBA blocks, COV1 dynamic room overlays,
+  GoldSrc 3D FPS controller, offline studio DSP audio baking, and 32 rooms.
