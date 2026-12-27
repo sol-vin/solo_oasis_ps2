@@ -1,4 +1,5 @@
 # Custom PS2 Gameplay Controllers for Veggie Track (`R23..R29`) & Mushroom Finale (`R30..R31`)
+# 100% GC-managed idiomatic Crystal using classes, structs, Array(T), SpriteSheet, and SoundGroup.
 
 require "citrine"
 require "citrine/math"
@@ -18,33 +19,24 @@ module SoloOasis
   # ---------------------------------------------------------------------------
   class WorkplaceLogic
     @base : RoomBase
-    @static_tex : Texture
+    @static_sheet : SpriteSheet
 
     def initialize(@base : RoomBase)
-      @static_tex = Texture.load(@base.asset_path("static.cbt"))
+      @static_sheet = SpriteSheet.load(@base.asset_path("static.cbt"), 4, 2)
     end
 
     def step(dt : Float32) : Nil
     end
 
     def draw_2d_extra : Nil
-      if @static_tex.handle > 0_u32
+      if @static_sheet.valid?
         f = (@base.room_time / 0.06_f32).to_i32 % 5
-        cw = @static_tex.width // 4
-        ch = @static_tex.height // 2
-        sx = (f % 4) * cw
-        sy = (f // 4) * ch
-        @static_tex.draw(
-          0, 0, width: 640, height: 448,
-          src: Rect.new(sx.to_f32, sy.to_f32, cw.to_f32, ch.to_f32),
-          tint: Color.new(255_u8, 255_u8, 255_u8, 24_u8)
-        )
+        @static_sheet.draw(f, 0, 0, width: 640, height: 448, tint: Color.new(255_u8, 255_u8, 255_u8, 24_u8))
       end
       nil
     end
 
-    def free! : Nil
-      @static_tex.unload if @static_tex.handle > 0_u32
+    def on_exit : Nil
     end
   end
 
@@ -53,13 +45,12 @@ module SoloOasis
   # ---------------------------------------------------------------------------
   class GoodSoupLogic
     @base : RoomBase
-    @pete_sfx : UInt32
-    @pete_dur : Float32
+    @pete_sfx : Sound
     @cooldown : Float32
 
-    def initialize(@base : RoomBase, @pete_dur : Float32 = 1.86_f32)
+    def initialize(@base : RoomBase)
       @base.auto_hand_icon = false
-      @pete_sfx = Citrine.load_sound(@base.asset_path("pete.vag"))
+      @pete_sfx = Audio.load_voice(@base.asset_path("pete.vag"))
       @cooldown = 0.0_f32
     end
 
@@ -67,20 +58,19 @@ module SoloOasis
       return if dt <= 0.0_f32
       @cooldown -= dt if @cooldown > 0.0_f32
       if @base.world.trigger_active?(10)
-        @base.ipc[SoloOasisIPC::IPC_HAND_ALPHA] = 225
-        if @cooldown <= 0.0_f32 && @base.fps.primary_interact_pressed? && @pete_sfx > 0_u32
-          Citrine.set_sound_volume(@pete_sfx, Audio.compute_effective_volume(Audio::Bus::Voice, 1.0_f32))
-          Citrine.play_sound(@pete_sfx)
-          @cooldown = @pete_dur > 0.3_f32 ? @pete_dur : 1.86_f32
+        @base.state.hand_alpha = 225
+        if @cooldown <= 0.0_f32 && @base.fps.primary_interact_pressed? && @pete_sfx.valid?
+          @pete_sfx.play
+          dur = @pete_sfx.duration
+          @cooldown = dur > 0.3_f32 ? dur : 1.86_f32
         end
       else
-        @base.ipc[SoloOasisIPC::IPC_HAND_ALPHA] = 0
+        @base.state.hand_alpha = 0
       end
       nil
     end
 
-    def free! : Nil
-      Citrine.unload_sound(@pete_sfx) if @pete_sfx > 0_u32
+    def on_exit : Nil
     end
   end
 
@@ -105,7 +95,7 @@ module SoloOasis
     end
 
     def draw_3d_extra : Nil
-      if @mookie_tex.handle > 0_u32 && @seq.loaded && @mookie_track >= 0
+      if @mookie_tex.valid? && @seq.loaded && @mookie_track >= 0
         mp = @seq.sample_vec3(@mookie_track, @base.room_time)
         hop = Math.sin(@base.room_time * 12.0_f32).abs.to_f32 * 0.14_f32
         Citrine::Billboard3D.draw(
@@ -118,9 +108,7 @@ module SoloOasis
       nil
     end
 
-    def free! : Nil
-      @seq.free!
-      @mookie_tex.unload if @mookie_tex.handle > 0_u32
+    def on_exit : Nil
     end
   end
 
@@ -172,9 +160,8 @@ module SoloOasis
 
     def step(dt : Float32) : Nil
       return if dt <= 0.0_f32
-      # Auto-advance to Credits when the 22m 47.37s press conference concludes!
       t_stream = Audio.stream_elapsed_seconds
-      if @seq.duration > 100.0_f32 && t_stream >= (@seq.duration - 0.25_f32) && @base.ipc[SoloOasisIPC::IPC_NEXT_ROOM] < 0
+      if @seq.duration > 100.0_f32 && t_stream >= (@seq.duration - 0.25_f32) && @base.state.next_room < 0
         @base.request_transition(31)
       end
       nil
@@ -185,41 +172,29 @@ module SoloOasis
       cam = @base.fps.camera
       t = Audio.stream_elapsed_seconds
 
-      # 1. Floor-rising Drawing (`draw.cbt`, 3.94m x 3.88m)
-      if @draw_tex.handle > 0_u32
+      if @draw_tex.valid?
         dp = @seq.sample_vec3(@tr_draw_pos, t, Vector3.new(-6.348_f32, -7.417_f32, 2.979_f32))
         if dp.y > -7.2_f32
-          Citrine::Billboard3D.draw(
-            cam, @draw_tex, dp, 3.94_f32, 3.88_f32,
-            mode: Citrine::Billboard3D::BillboardMode::YLocked
-          )
+          Citrine::Billboard3D.draw(cam, @draw_tex, dp, 3.94_f32, 3.88_f32, mode: Citrine::Billboard3D::BillboardMode::YLocked)
         end
       end
 
-      # 2. BadList (`bad.cbt`, 2.56m x 3.38m) & GoodList (`good.cbt`, 2.56m x 3.68m)
-      if @bad_tex.handle > 0_u32
+      if @bad_tex.valid?
         bp = @seq.sample_vec3(@tr_bad_pos, t, Vector3.new(-6.317_f32, -3.114_f32, 12.496_f32))
         if bp.z.abs < 10.5_f32
-          Citrine::Billboard3D.draw(
-            cam, @bad_tex, bp, 2.56_f32, 3.38_f32,
-            mode: Citrine::Billboard3D::BillboardMode::YLocked
-          )
+          Citrine::Billboard3D.draw(cam, @bad_tex, bp, 2.56_f32, 3.38_f32, mode: Citrine::Billboard3D::BillboardMode::YLocked)
         end
       end
-      if @good_tex.handle > 0_u32
+      if @good_tex.valid?
         gp = @seq.sample_vec3(@tr_good_pos, t, Vector3.new(-6.348_f32, -3.114_f32, 12.487_f32))
         if gp.z.abs < 10.5_f32
-          Citrine::Billboard3D.draw(
-            cam, @good_tex, gp, 2.56_f32, 3.68_f32,
-            mode: Citrine::Billboard3D::BillboardMode::YLocked
-          )
+          Citrine::Billboard3D.draw(cam, @good_tex, gp, 2.56_f32, 3.68_f32, mode: Citrine::Billboard3D::BillboardMode::YLocked)
         end
       end
 
-      # 3. Projected Screen Bill1 & Bill2 (`(-7.2533, -0.9298, -1.3460)`, 3.60m x 3.04m)
       bill_pos = Vector3.new(-7.253258_f32, -0.929763_f32, -1.345976_f32)
       b1_a = @seq.sample_float(@tr_bill1_a, t, 0.0_f32)
-      if b1_a > 0.01_f32 && @bill1_tex.handle > 0_u32
+      if b1_a > 0.01_f32 && @bill1_tex.valid?
         a8 = (b1_a * 255.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
         Citrine::Billboard3D.draw(
           cam, @bill1_tex, bill_pos, 3.60_f32, 3.04_f32,
@@ -232,7 +207,7 @@ module SoloOasis
       end
 
       b2_a = @seq.sample_float(@tr_bill2_a, t, 0.0_f32)
-      if b2_a > 0.01_f32 && @bill2_tex.handle > 0_u32
+      if b2_a > 0.01_f32 && @bill2_tex.valid?
         a8 = (b2_a * 255.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
         Citrine::Billboard3D.draw(
           cam, @bill2_tex, Vector3.new(bill_pos.x + 0.03_f32, bill_pos.y, bill_pos.z), 3.60_f32, 3.04_f32,
@@ -244,8 +219,7 @@ module SoloOasis
         )
       end
 
-      # 4. 10-Frame Animated Speaker (`trump.cbt` 4x4 512x512 aspect-padded sheet, 2.49m x 3.87m)
-      if @trump_tex.handle > 0_u32
+      if @trump_tex.valid?
         tp = @seq.sample_vec3(@tr_trump_pos, t, Vector3.new(-8.017_f32, -3.518_f32, 15.714_f32))
         tframe = @seq.sample_int(@tr_trump_frame, t, 0).clamp(0, 9)
         tflip = @seq.sample_bool(@tr_trump_flip, t, false)
@@ -262,14 +236,7 @@ module SoloOasis
       nil
     end
 
-    def free! : Nil
-      @seq.free!
-      @trump_tex.unload if @trump_tex.handle > 0_u32
-      @bill1_tex.unload if @bill1_tex.handle > 0_u32
-      @bill2_tex.unload if @bill2_tex.handle > 0_u32
-      @bad_tex.unload if @bad_tex.handle > 0_u32
-      @good_tex.unload if @good_tex.handle > 0_u32
-      @draw_tex.unload if @draw_tex.handle > 0_u32
+    def on_exit : Nil
     end
   end
 
@@ -291,32 +258,26 @@ module SoloOasis
       @cred1 = Texture.load(@base.asset_path("cred1.cbt"))
       @cred2 = Texture.load(@base.asset_path("cred2.cbt"))
       @cred3 = Texture.load(@base.asset_path("cred3.cbt"))
-      # Top of `cred0` ("CREDITS") begins right at eye level (`y = -10.5m`) at `t = 0.0s`,
-      # matching Godot `Credits` (`y = -28.20` with 34.0m centered Label3D -> top at `-11.2m`)!
       @scroll_y = -14.25_f32
       @stopped = false
     end
 
     def step(dt : Float32) : Nil
       return if dt <= 0.0_f32
-      t_stream = Audio.stream_elapsed_seconds
-      if t_stream >= 171.5_f32
+      if Audio.stream_elapsed_seconds >= 171.5_f32
         @stopped = true
       end
-      if !@stopped
-        @scroll_y += dt * 0.19_f32
-      end
+      @scroll_y += dt * 0.19_f32 unless @stopped
 
       if @base.room_time >= 6.0_f32 && @base.fps.primary_interact_pressed? &&
-         @base.ipc[SoloOasisIPC::IPC_NEXT_ROOM] < 0
+         @base.state.next_room < 0
         @base.request_transition(0)
       end
       nil
     end
 
     private def draw_panel_4walls(cam : Camera3D, tex : Texture, y : Float32, pw : Float32, ph : Float32) : Nil
-      return if tex.handle == 0_u32
-      # Skip panels far above/below the viewing band to save fillrate
+      return unless tex.valid?
       return if y > 2.5_f32 || y < -24.5_f32
       Citrine::Billboard3D.draw(cam, tex, Vector3.new(3.28_f32, y, 0.0_f32), pw, ph, mode: Citrine::Billboard3D::BillboardMode::FixedWall, wall_yaw: -1.5707964_f32)
       Citrine::Billboard3D.draw(cam, tex, Vector3.new(-3.16_f32, y, 0.0_f32), pw, ph, mode: Citrine::Billboard3D::BillboardMode::FixedWall, wall_yaw: 1.5707964_f32)
@@ -340,11 +301,7 @@ module SoloOasis
       nil
     end
 
-    def free! : Nil
-      @cred0.unload if @cred0.handle > 0_u32
-      @cred1.unload if @cred1.handle > 0_u32
-      @cred2.unload if @cred2.handle > 0_u32
-      @cred3.unload if @cred3.handle > 0_u32
+    def on_exit : Nil
     end
   end
 end

@@ -1,90 +1,67 @@
 # AUTO-GENERATED COV1 ROOM OVERLAY: [R20] marblewolf
-# Single-room residency: unloaded completely from PS2 RAM & GS VRAM on transition.
+# Single-room residency: unloaded completely from PS2 RAM, GS VRAM, & SPU2 RAM on transition.
 
 require "citrine"
+require "citrine/overlay"
 require "../shared/ipc"
 require "../shared/room_base"
 require "../gameplay/chicken_track"
 
-module RoomOverlayHost
-  @@base : SoloOasis::RoomBase? = nil
-  @@logic : SoloOasis::MarbleWolfLogic? = nil
+class RoomScene < SoloOasis::RoomBase
+  @logic : SoloOasis::MarbleWolfLogic?
 
-  def self.init(ipc_addr : UInt32) : Int32
-    spawn = Vector3.new(8.125_f32, -2.0_f32, 0.0_f32)
-    b = SoloOasis::RoomBase.new(
+  def initialize(state : SoloOasis::GameState)
+    super(
+      state,
       20,
       "r20_marblewolf",
-      ipc_addr,
-      spawn,
+      Vector3.new(8.125_f32, -2.0_f32, 0.0_f32),
       -1.5708_f32,
       -1,
       true,
       "music.cas",
       true
     )
-    b.load_room_font!(true)
-    lg = SoloOasis::MarbleWolfLogic.new(b)
-    @@logic = lg
-    b.start_music!
-    @@base = b
+    @logic = nil
+  end
+
+  def enter
+    load_room_font!(true)
+    @rainbow_zones = true
+    @logic = SoloOasis::MarbleWolfLogic.new(self)
+    start_music!
     debug_puts "[ROOM] MOUNTED R20 marblewolf"
-    1
   end
 
-  def self.step : Int32
-    if b = @@base
-      dt = b.step_common
-      if lg = @@logic
-        lg.step(dt)
-      end
+  def update_room(dt : Float32) : Nil
+    if lg = @logic
+      lg.step(dt)
     end
-    1
+    nil
   end
 
-  def self.draw : Int32
-    if b = @@base
-      Citrine.clear_background(b.clear_color)
-      Citrine.begin_mode_3d(b.fps.camera)
-      b.draw_3d_world_and_sprites
-      if lg = @@logic
-        lg.draw_3d_extra
-      end
-      Citrine.end_mode_3d
-      if lg = @@logic
-        lg.draw_2d_extra
-      end
-      b.draw_2d_overlays_and_hud(true)
+  def draw_3d_extra : Nil
+    if lg = @logic
+      lg.draw_3d_extra
     end
-    1
+    nil
   end
 
-  def self.shutdown : Int32
-    if lg = @@logic
-      lg.free!
+  def draw_2d_before_hud : Nil
+    if lg = @logic
+      lg.draw_2d_extra
     end
-    @@logic = nil
-    if b = @@base
-      b.shutdown!
+    nil
+  end
+
+  def on_exit : Nil
+    if lg = @logic
+      lg.on_exit
     end
-    @@base = nil
+    @logic = nil
     debug_puts "[ROOM] UNLOADED R20 marblewolf"
-    1
+    nil
   end
 end
 
-def __ovl_init(ipc_addr : UInt32) : Int32
-  RoomOverlayHost.init(ipc_addr)
-end
-
-def __ovl_step : Int32
-  RoomOverlayHost.step
-end
-
-def __ovl_draw : Int32
-  RoomOverlayHost.draw
-end
-
-def __ovl_shutdown : Int32
-  RoomOverlayHost.shutdown
-end
+Citrine.export_overlay(RoomScene, SoloOasis::GameState)

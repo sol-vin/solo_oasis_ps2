@@ -25,7 +25,7 @@ describe "Solo Oasis PS2 — TimelineBaker & Physical DVD Contiguity Verificatio
 
   describe "Physical ISO9660 & CPA1 Contiguous Per-Room DVD Layout" do
     it "packs GLOBAL.PAK + R00.PAK..R31.PAK into 33 unbroken zero-gap LBA blocks with [OVL < Static < CAS] ordering" do
-      iso_path = "Z:/solo_oasis_ps2/solo_oasis_ps2.iso"
+      iso_path = ENV["SOLO_OASIS_ISO"]? || File.expand_path("../solo_oasis_ps2.iso", __DIR__)
       File.exists?(iso_path).should be_true
       iso_size = File.size(iso_path)
       (iso_size % 2048).should eq(0)

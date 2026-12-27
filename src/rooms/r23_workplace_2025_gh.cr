@@ -1,88 +1,60 @@
 # AUTO-GENERATED COV1 ROOM OVERLAY: [R23] workplace-2025-gh
-# Single-room residency: unloaded completely from PS2 RAM & GS VRAM on transition.
+# Single-room residency: unloaded completely from PS2 RAM, GS VRAM, & SPU2 RAM on transition.
 
 require "citrine"
+require "citrine/overlay"
 require "../shared/ipc"
 require "../shared/room_base"
 require "../gameplay/veggie_and_finale"
 
-module RoomOverlayHost
-  @@base : SoloOasis::RoomBase? = nil
-  @@logic : SoloOasis::WorkplaceLogic? = nil
+class RoomScene < SoloOasis::RoomBase
+  @logic : SoloOasis::WorkplaceLogic?
 
-  def self.init(ipc_addr : UInt32) : Int32
-    spawn = Vector3.new(3.25_f32, -2.0_f32, 0.0_f32)
-    b = SoloOasis::RoomBase.new(
+  def initialize(state : SoloOasis::GameState)
+    super(
+      state,
       23,
       "r23_workplace_2025_gh",
-      ipc_addr,
-      spawn,
+      Vector3.new(3.25_f32, -2.0_f32, 0.0_f32),
       -1.5708_f32,
       -1,
       true,
       "music.cas",
       true
     )
-    b.add_sprite("sp00.cbt", 0.0_f32, -3.68065_f32, 0.0_f32, 0.875_f32, 2.625_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
-    b.add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 20, 17, 179, 179, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
-    lg = SoloOasis::WorkplaceLogic.new(b)
-    @@logic = lg
-    b.start_music!
-    @@base = b
+    @logic = nil
+  end
+
+  def enter
+    add_sprite("sp00.cbt", 0.0_f32, -3.68065_f32, 0.0_f32, 0.875_f32, 2.625_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
+    add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 20, 17, 179, 179, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
+    @logic = SoloOasis::WorkplaceLogic.new(self)
+    start_music!
     debug_puts "[ROOM] MOUNTED R23 workplace-2025-gh"
-    1
   end
 
-  def self.step : Int32
-    if b = @@base
-      dt = b.step_common
-      if lg = @@logic
-        lg.step(dt)
-      end
+  def update_room(dt : Float32) : Nil
+    if lg = @logic
+      lg.step(dt)
     end
-    1
+    nil
   end
 
-  def self.draw : Int32
-    if b = @@base
-      Citrine.clear_background(b.clear_color)
-      Citrine.begin_mode_3d(b.fps.camera)
-      b.draw_3d_world_and_sprites
-      Citrine.end_mode_3d
-      if lg = @@logic
-        lg.draw_2d_extra
-      end
-      b.draw_2d_overlays_and_hud(false)
+  def draw_2d_before_hud : Nil
+    if lg = @logic
+      lg.draw_2d_extra
     end
-    1
+    nil
   end
 
-  def self.shutdown : Int32
-    if lg = @@logic
-      lg.free!
+  def on_exit : Nil
+    if lg = @logic
+      lg.on_exit
     end
-    @@logic = nil
-    if b = @@base
-      b.shutdown!
-    end
-    @@base = nil
+    @logic = nil
     debug_puts "[ROOM] UNLOADED R23 workplace-2025-gh"
-    1
+    nil
   end
 end
 
-def __ovl_init(ipc_addr : UInt32) : Int32
-  RoomOverlayHost.init(ipc_addr)
-end
-
-def __ovl_step : Int32
-  RoomOverlayHost.step
-end
-
-def __ovl_draw : Int32
-  RoomOverlayHost.draw
-end
-
-def __ovl_shutdown : Int32
-  RoomOverlayHost.shutdown
-end
+Citrine.export_overlay(RoomScene, SoloOasis::GameState)

@@ -1,0 +1,258 @@
+name: Solo Oasis PS2 CI & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish ISO to GitHub Releases'
+        required: false
+        type: boolean
+        default: true
+      tag_name:
+        description: 'Release Tag (leave blank to use shard.yml version)'
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-iso:
+    name: Build & Verify PlayStation 2 ISO
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout solo_oasis_ps2
+        uses: actions/checkout@v4
+        with:
+          path: solo_oasis_ps2
+          lfs: true
+
+      - name: Checkout Citrine PS2 SDK
+        shell: bash
+        env:
+          CITRINE_REPO: ${{ vars.CITRINE_REPO || format('{0}/citrine', github.repository_owner) }}
+          CITRINE_PAT: ${{ secrets.CITRINE_PAT }}
+        run: |
+          if [ -n "$CITRINE_PAT" ]; then
+            GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "https://x-access-token:${CITRINE_PAT}@github.com/${CITRINE_REPO}.git" citrine
+          else
+            GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "https://github.com/${CITRINE_REPO}.git" citrine
+          fi
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+
+      - name: Cache Citrine Shards
+        uses: actions/cache@v4
+        with:
+          path: citrine/lib
+          key: ${{ runner.os }}-citrine-shards-${{ hashFiles('citrine/shard.yml', 'citrine/shard.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-citrine-shards-
+
+      - name: Build Citrine PS2 Compiler & ISO Builder
+        working-directory: citrine
+        run: |
+          shards install --ignore-crystal-version
+          mkdir -p bin
+          crystal build src/citrine.cr -o bin/citrine --release --no-debug
+
+      - name: Check Crystal Formatting
+        working-directory: solo_oasis_ps2
+        run: crystal tool format --check main.cr src tools spec
+
+      - name: Audit Zero Raw Pointers in Game & Room Code
+        working-directory: solo_oasis_ps2
+        run: |
+          if grep -rnE 'Pointer\(|malloc|GC\.free|\.as\(Void' main.cr src/; then
+            echo "::error::Raw Pointer/malloc/GC.free usage detected in solo_oasis_ps2 game source!"
+            exit 1
+          fi
+          echo "Verified 0 raw pointers across main.cr and src/**/*.cr."
+
+      - name: Compile 32 COV1 Overlays & Build Contiguous PS2 DVD ISO
+        working-directory: solo_oasis_ps2
+        shell: bash
+        run: |
+          set -o pipefail
+          ../citrine/bin/citrine iso main.cr -o solo_oasis_ps2.iso --release --map | tee solo_oasis_ps2.lba_map.txt
+          ls -lh solo_oasis_ps2.iso solo_oasis_ps2.lba_map.txt
+
+      - name: Verify Physical ISO9660 & CPA1 Zero-Gap Sector Contiguity
+        working-directory: solo_oasis_ps2
+        run: |
+          export CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):$(pwd)/../citrine/src:$(pwd)/../citrine/lib"
+          crystal spec spec/disc_contiguity_spec.cr
+
+      - name: Generate SHA-256 Checksums
+        working-directory: solo_oasis_ps2
+        run: |
+          sha256sum solo_oasis_ps2.iso solo_oasis_ps2.lba_map.txt > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload PlayStation 2 ISO Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: solo-oasis-ps2-iso
+          path: |
+            solo_oasis_ps2/solo_oasis_ps2.iso
+            solo_oasis_ps2/solo_oasis_ps2.lba_map.txt
+            solo_oasis_ps2/SHA256SUMS.txt
+          if-no-files-found: error
+
+  pcsx2-soak:
+    name: Headless PCSX2 32-Room Hardware Soak (Windows)
+    needs: build-iso
+    if: vars.ENABLE_PCSX2_CI == '1'
+    runs-on: windows-latest
+    env:
+      PCSX2_BIOS_URL: ${{ secrets.PCSX2_BIOS_URL }}
+    steps:
+      - name: Checkout solo_oasis_ps2
+        uses: actions/checkout@v4
+        with:
+          path: solo_oasis_ps2
+
+      - name: Checkout Citrine PS2 SDK
+        shell: bash
+        env:
+          CITRINE_REPO: ${{ vars.CITRINE_REPO || format('{0}/citrine', github.repository_owner) }}
+          CITRINE_PAT: ${{ secrets.CITRINE_PAT }}
+        run: |
+          if [ -n "$CITRINE_PAT" ]; then
+            GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "https://x-access-token:${CITRINE_PAT}@github.com/${CITRINE_REPO}.git" citrine
+          else
+            GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "https://github.com/${CITRINE_REPO}.git" citrine
+          fi
+
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+
+      - name: Build Citrine Compiler & Soak Telemetry ISO
+        working-directory: citrine
+        run: |
+          shards install --ignore-crystal-version
+          mkdir -p bin
+          crystal build src/citrine.cr -o bin/citrine --release --no-debug
+
+      - name: Compile Telemetry-Enabled Soak ISO
+        if: env.PCSX2_BIOS_URL != ''
+        working-directory: solo_oasis_ps2
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          ..\citrine\bin\citrine.exe iso main.cr -o build/solo_oasis_soak.iso
+
+      - name: Setup Portable PCSX2 & BIOS
+        if: env.PCSX2_BIOS_URL != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:TEMP\pcsx2_dl"
+          gh release download v2.9.94 -R PCSX2/pcsx2 -p "*windows-x64-Qt.7z" --dir "$env:TEMP\pcsx2_dl"
+          New-Item -ItemType Directory -Force -Path "C:\Program Files\PCSX2"
+          7z x "$env:TEMP\pcsx2_dl\*.7z" -o"C:\Program Files\PCSX2" -y | Out-Null
+          if ((Test-Path "C:\Program Files\PCSX2\pcsx2-qtx64.exe") -and !(Test-Path "C:\Program Files\PCSX2\pcsx2-qt.exe")) {
+            Copy-Item "C:\Program Files\PCSX2\pcsx2-qtx64.exe" "C:\Program Files\PCSX2\pcsx2-qt.exe" -Force
+          }
+          $biosDir = "C:\Program Files\PCSX2\bios"
+          $inisDir = "C:\Program Files\PCSX2\inis"
+          $logsDir = "C:\Program Files\PCSX2\logs"
+          New-Item -ItemType Directory -Force -Path $biosDir, $inisDir, $logsDir
+          New-Item -ItemType File -Force -Path "C:\Program Files\PCSX2\portable.txt"
+          curl.exe -L --connect-timeout 15 --max-time 30 -f -o "$biosDir\SCPH-39001_BIOS_V7_USA_160.BIN" "$env:PCSX2_BIOS_URL"
+          @(
+            "[UI]",
+            "SettingsVersion = 1",
+            "SetupWizardIncomplete = false",
+            "ConfirmShutdown = false",
+            "[Folders]",
+            "Bios = $biosDir",
+            "Logs = $logsDir",
+            "[Filenames]",
+            "BIOS = SCPH-39001_BIOS_V7_USA_160.BIN",
+            "[Logging]",
+            "EnableSystemConsole = true",
+            "EnableFileLogging = true",
+            "EnableEEConsole = true",
+            "EnableIOPConsole = true",
+            "[EmuCore]",
+            "EnableFastBoot = true",
+            "[DEV9]",
+            "PineEnable = true",
+            "PineSlot = 28011"
+          ) | Set-Content -Path "$inisDir\PCSX2.ini" -Force
+
+      - name: Run 32-Room Headless PCSX2 Soak Test
+        if: env.PCSX2_BIOS_URL != ''
+        working-directory: solo_oasis_ps2
+        shell: pwsh
+        run: |
+          $citrineRoot = (Resolve-Path "../citrine").Path
+          $env:CRYSTAL_PATH = "$(crystal env CRYSTAL_PATH);$citrineRoot\src;$citrineRoot\lib"
+          $env:SOLO_OASIS_ISO = (Resolve-Path "build/solo_oasis_soak.iso").Path
+          crystal spec spec/ps2_soak_spec.cr
+
+  release:
+    name: Publish ISO to GitHub Release
+    needs: build-iso
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout solo_oasis_ps2
+        uses: actions/checkout@v4
+
+      - name: Download Built PS2 ISO Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: solo-oasis-ps2-iso
+          path: dist
+
+      - name: Determine Release Tag & Title
+        id: release_info
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag_name }}" ]; then
+            TAG="${{ inputs.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            VERSION=$(grep "^version:" shard.yml | awk '{print $2}')
+            TAG="v${VERSION}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=Solo Oasis : Unlimited Places (PS2 Edition) $TAG" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/solo_oasis_ps2.iso
+            dist/solo_oasis_ps2.lba_map.txt
+            dist/SHA256SUMS.txt
+          tag_name: ${{ steps.release_info.outputs.tag }}
+          name: ${{ steps.release_info.outputs.title }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true

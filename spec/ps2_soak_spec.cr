@@ -4,7 +4,19 @@ require "citrine/debugger/pine_client"
 
 describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Screen Soak" do
   it "boots solo_oasis_ps2.iso, renders loading screens across every transition, tours all 32 rooms, and preserves flat VRAM & SPU2 watermarks" do
-    iso_path = "Z:/solo_oasis_ps2/solo_oasis_ps2.iso"
+    iso_path = if env_iso = ENV["SOLO_OASIS_ISO"]?
+                 env_iso
+               elsif File.exists?(File.expand_path("../main.cbcsym", __DIR__))
+                 File.expand_path("../solo_oasis_ps2.iso", __DIR__)
+               else
+                 # Retail `--release` strips console telemetry logs; build a telemetry-enabled soak ISO in `build/`.
+                 soak_iso = File.expand_path("../build/solo_oasis_soak.iso", __DIR__)
+                 ext = {% if flag?(:win32) %}".exe"{% else %}""{% end %}
+                 citrine_bin = File.expand_path("../../citrine/bin/citrine#{ext}", __DIR__)
+                 Dir.mkdir_p(File.dirname(soak_iso))
+                 Process.run(citrine_bin, ["iso", "main.cr", "-o", soak_iso], chdir: File.expand_path("..", __DIR__), output: Process::Redirect::Close, error: Process::Redirect::Inherit).success?.should be_true
+                 soak_iso
+               end
     File.exists?(iso_path).should be_true
 
     unless Citrine::Debugger::Pcsx2Bridge.available?
@@ -19,23 +31,33 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
     unloaded_vram_samples = [] of Int32
     unloaded_spu_samples = [] of Int32
     tour_injected = false
+    tour_confirmed = false
     completed_full_cycle = false
     final_telemetry : Citrine::Debugger::PineClient::TelemetrySnapshot? = nil
 
     pred = ->(line : String) : Bool {
       lines << line
 
-      if !tour_injected && (md = line.match(/\[SOLO_OASIS\] INIT IPC_ADDR=(\d+)/))
-        ipc_addr = md[1].to_u32
+      if line.includes?("[SOLO_OASIS] AUTO_TOUR=1")
+        tour_confirmed = true
+      end
+
+      if !tour_injected && line.includes?("[SOLO_OASIS] INIT")
         tour_injected = true
         spawn do
-          # Wait briefly for PINE TCP port 28011 to accept connections, then enable IPC_AUTO_TOUR (index 13)
+          # Wait for PINE IPC port 28011, then send the `Select (0x0001) + Triangle (0x1000)` auto-tour chord!
           30.times do
+            break if pine.available?
             sleep 0.15.seconds
-            if pine.write32(ipc_addr + 13_u32 * 4_u32, 1_u32)
-              break
-            end
           end
+          10.times do
+            break if tour_confirmed
+            if pine.hold_buttons(0x0001_u16)
+              pine.tap_button(0x1000_u16)
+            end
+            sleep 0.65.seconds
+          end
+          pine.release_buttons
         end
       end
 
@@ -70,6 +92,7 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
     ) { |_| }
 
     bridge.last_panic_message.should be_nil
+    tour_confirmed.should be_true
     mounted_rooms.size.should eq(32)
     (0..31).each do |rid|
       mounted_rooms.includes?(rid).should be_true

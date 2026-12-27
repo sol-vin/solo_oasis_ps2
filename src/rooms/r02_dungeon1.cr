@@ -1,32 +1,35 @@
 # AUTO-GENERATED COV1 ROOM OVERLAY: [R02] dungeon1
-# Single-room residency: unloaded completely from PS2 RAM & GS VRAM on transition.
+# Single-room residency: unloaded completely from PS2 RAM, GS VRAM, & SPU2 RAM on transition.
 
 require "citrine"
+require "citrine/overlay"
 require "../shared/ipc"
 require "../shared/room_base"
 require "../gameplay/hub_and_beef"
 
-module RoomOverlayHost
-  @@base : SoloOasis::RoomBase? = nil
-  @@logic : SoloOasis::Dungeon1Logic? = nil
+class RoomScene < SoloOasis::RoomBase
+  @logic : SoloOasis::Dungeon1Logic?
 
-  def self.init(ipc_addr : UInt32) : Int32
-    spawn = Vector3.new(8.125_f32, -9.5_f32, 0.0_f32)
-    b = SoloOasis::RoomBase.new(
+  def initialize(state : SoloOasis::GameState)
+    super(
+      state,
       2,
       "r02_dungeon1",
-      ipc_addr,
-      spawn,
+      Vector3.new(8.125_f32, -9.5_f32, 0.0_f32),
       -1.5708_f32,
       -1,
       true,
       "music.cas",
       true
     )
-    b.load_room_font!(true)
-    b.add_sprite("sp00.cbt", 0.0_f32, -9.6_f32, 0.0_f32, 1.0_f32, 2.5_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
-    b.add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 147, 71, 346, 113, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
-    lg = SoloOasis::Dungeon1Logic.new(b)
+    @logic = nil
+  end
+
+  def enter
+    load_room_font!(true)
+    add_sprite("sp00.cbt", 0.0_f32, -9.6_f32, 0.0_f32, 1.0_f32, 2.5_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
+    add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 147, 71, 346, 113, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
+    lg = SoloOasis::Dungeon1Logic.new(self)
     lg.add_eye(0.0_f32, -9.58225_f32, 12.45019_f32, 0.8_f32, 0.8_f32, 0.0_f32)
     lg.add_eye(-4.73949_f32, -7.97803_f32, 12.45019_f32, 0.8_f32, 0.8_f32, 0.0_f32)
     lg.add_eye(0.60174_f32, -11.56473_f32, 12.45019_f32, 0.32_f32, 0.32_f32, 0.0_f32)
@@ -56,66 +59,40 @@ module RoomOverlayHost
     lg.add_eye(12.36121_f32, -6.3428_f32, 1.7814_f32, 0.24_f32, 0.24_f32, -1.5708_f32)
     lg.add_eye(12.36121_f32, -7.26628_f32, 3.4945_f32, 0.24_f32, 0.24_f32, -1.5708_f32)
     lg.add_eye(12.32842_f32, -7.36645_f32, 0.48168_f32, 0.24_f32, 0.24_f32, -1.5708_f32)
-    @@logic = lg
-    b.start_music!
-    @@base = b
+    @logic = lg
+    start_music!
     debug_puts "[ROOM] MOUNTED R02 dungeon1"
-    1
   end
 
-  def self.step : Int32
-    if b = @@base
-      dt = b.step_common
-      if lg = @@logic
-        lg.step(dt)
-      end
+  def update_room(dt : Float32) : Nil
+    if lg = @logic
+      lg.step(dt)
     end
-    1
+    nil
   end
 
-  def self.draw : Int32
-    if b = @@base
-      Citrine.clear_background(b.clear_color)
-      Citrine.begin_mode_3d(b.fps.camera)
-      b.draw_3d_world_and_sprites
-      if lg = @@logic
-        lg.draw_3d_extra
-      end
-      Citrine.end_mode_3d
-      if lg = @@logic
-        lg.draw_2d_extra
-      end
-      b.draw_2d_overlays_and_hud(false)
+  def draw_3d_extra : Nil
+    if lg = @logic
+      lg.draw_3d_extra
     end
-    1
+    nil
   end
 
-  def self.shutdown : Int32
-    if lg = @@logic
-      lg.free!
+  def draw_2d_before_hud : Nil
+    if lg = @logic
+      lg.draw_2d_extra
     end
-    @@logic = nil
-    if b = @@base
-      b.shutdown!
+    nil
+  end
+
+  def on_exit : Nil
+    if lg = @logic
+      lg.on_exit
     end
-    @@base = nil
+    @logic = nil
     debug_puts "[ROOM] UNLOADED R02 dungeon1"
-    1
+    nil
   end
 end
 
-def __ovl_init(ipc_addr : UInt32) : Int32
-  RoomOverlayHost.init(ipc_addr)
-end
-
-def __ovl_step : Int32
-  RoomOverlayHost.step
-end
-
-def __ovl_draw : Int32
-  RoomOverlayHost.draw
-end
-
-def __ovl_shutdown : Int32
-  RoomOverlayHost.shutdown
-end
+Citrine.export_overlay(RoomScene, SoloOasis::GameState)
