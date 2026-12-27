@@ -27,7 +27,7 @@ class RoomScene < SoloOasis::RoomBase
 
   def enter
     load_room_font!(true)
-    add_zone(10, "ov0.cbt", "", "Your soul was lonely and impossible,\nlike a pine tree growing apples", "", "", 0.5_f32, 24, 41, 338, 90, 180, 110, 280, 220, 50, 44, 276, 81, 16, 0, false)
+    add_zone(10, "ov0.cbt", "", "Your soul was lonely and impossible,\nlike a pine tree growing apples", "", "", 0.5_f32, 24, 41, 338, 72, 180, 110, 280, 220, 50, 44, 276, 81, 16, 0, false)
     lg = SoloOasis::PineappleLogic.new(self)
     lg.spawn_apple(4.43638_f32, -20.41526_f32, 0.50058_f32, 100)
     lg.spawn_apple(4.43638_f32, -19.72371_f32, -0.17634_f32, 101)

@@ -23,7 +23,7 @@ class RoomScene < SoloOasis::RoomBase
 
   def enter
     add_sprite("sp00.cbt", 0.0_f32, -10.66716_f32, 0.0_f32, 3.27_f32, 5.6_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
-    add_zone(10, "ov0.cbt", "ov1.cbt", "", "", "", 0.5_f32, 17, 10, 134, 136, 25, 190, 122, 197, 120, 180, 400, 100, 16, 1, false)
+    add_zone(10, "ov0.cbt", "ov1.cbt", "", "", "", 0.5_f32, 14, 8, 166, 169, 20, 186, 152, 244, 120, 180, 400, 100, 16, 1, false)
     start_music!
     debug_puts "[ROOM] MOUNTED R25 how_to_strip_your_baby"
   end

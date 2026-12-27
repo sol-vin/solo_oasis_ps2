@@ -540,11 +540,17 @@ module SoloOasisAssetTools
         end
       end
 
+      # `marblewolf` inherited `wall-secret.png` on `Wall X+` from `crystal`; use the purple `wall.png`
+      # (`wall_x_minus_texture`) here so all 4 walls in `marblewolf` are purple while `crystal` keeps its secret wall.
+      if slug == "marblewolf" && wname == "Wall X+"
+        tex_ref = room_node.try(&.props["wall_x_minus_texture"]?)
+      end
+
       tex_rel = if tex_ref
                   assembler.ensure_cbt_from_ref(
                     tex_ref, scene, "#{slug}_wall",
                     alpha_cutout: alpha_cut,
-                    dim_override: ::Math.min(256, assembler.max_tex_dim * 2)
+                    dim_override: assembler.wall_tex_dim
                   )
                 else
                   def_tres = "res://templates/default_#{tex_prop.sub("_texture", "")}.tres"
@@ -563,9 +569,27 @@ module SoloOasisAssetTools
                 end
 
       mat_idx = assembler.ensure_material(tex_rel, StaticArray[255_u8, 255_u8, 255_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+      if slug == "flatgrass" && wname == "Wall Y-"
+        # Clamp 500m x 500m infinite grass floor to 104m x 104m (well past the 38m opaque white fog horizon
+        # beyond ±12.5m while preserving exact world-triplanar UVs) and subdivide finely (28x28 = 3.71m tiles)
+        # so PS2 GS affine screen-space fog interpolation never pulls distant white fog onto nearby grass!
+        quad_sz = {::Math.min(quad_sz[0], 104.0_f32), ::Math.min(quad_sz[1], 104.0_f32)}
+      end
       fogged_room = (slug == "flatgrass" || slug == "ghost_room" || slug == "always_listening")
-      sub_x = fogged_room ? ::Math.max(4, (quad_sz[0] / 10.0_f32).ceil.to_i).clamp(4, 10) : 2
-      sub_y = fogged_room ? ::Math.max(4, (quad_sz[1] / 10.0_f32).ceil.to_i).clamp(4, 10) : 2
+      sub_x = if slug == "flatgrass" && wname == "Wall Y-"
+                28
+              elsif fogged_room
+                ::Math.max(4, (quad_sz[0] / 10.0_f32).ceil.to_i).clamp(4, 10)
+              else
+                2
+              end
+      sub_y = if slug == "flatgrass" && wname == "Wall Y-"
+                28
+              elsif fogged_room
+                ::Math.max(4, (quad_sz[1] / 10.0_f32).ceil.to_i).clamp(4, 10)
+              else
+                2
+              end
       wmat = wnode ? scene.world_transform(wnode) : def_mat
       qm = MeshImp.create_subdivided_quad(quad_sz[0], quad_sz[1], sub_x, sub_y, mat_idx)
       if tri_local
@@ -586,9 +610,13 @@ module SoloOasisAssetTools
     # Wrap open-wall / open-ceiling levels in a 6-face Equirectangular Fake-Cubemap Skybox!
     sky_ref = room_node.try(&.props["skybox_texture"]?)
     sky_yaw = 1.5707964_f32
+    sky_nearest = false
     scene.sub_resources.each_value do |sr|
       if sr.type == "PanoramaSkyMaterial"
         sky_ref ||= sr.props["panorama"]?
+        if sr.props["filter"]?.try(&.strip) == "false"
+          sky_nearest = true
+        end
       elsif sr.type == "Environment"
         if srot_str = sr.props["sky_rotation"]?
           sky_yaw = Tscn.parse_vec3(srot_str, {0.0_f32, 1.5707964_f32, 0.0_f32})[1]
@@ -617,10 +645,11 @@ module SoloOasisAssetTools
       end
 
       if !sky_img_abs.empty?
-        # 256x256 per face (= 1024px effective horizon circumference, 6 GS slots, ~399 KB VRAM; 128x128 for multi-prop pineapple)
-        face_dim = (slug == "pineapple") ? 128 : 256
+        # Full 256x256 per face across all skybox levels (including pineapple) + nearest-neighbor texel sampling
+        # when Godot `PanoramaSkyMaterial` specifies `filter = false` (e.g. `sad_cactus` pixel-art clouds)!
+        face_dim = 256
         cubemap_faces = TexCond.bake_equirectangular_cubemap_cbts(
-          sky_img_abs, assembler.out_dir, prefix: "sky", face_dim: face_dim, yaw_rad: sky_yaw
+          sky_img_abs, assembler.out_dir, prefix: "sky", face_dim: face_dim, yaw_rad: sky_yaw, nearest_sample: sky_nearest
         )
         face_mats = StaticArray(Int32, 6).new(0)
         cubemap_faces.each_with_index do |(fn, inf), fi|
@@ -675,7 +704,9 @@ module SoloOasisAssetTools
         if ext = scene.ext_resources[ext_id]?
           abs_p = res_to_abs(ext.path)
           if File.exists?(abs_p)
-            clips << TimeBake::AudioClipPlacement.new(abs_p, t_start, start_off, end_off, 0.0_f32)
+            # Boost `Night Tempo - Entertainment System` (`dance.ogg`) +7.5 dB so the dance break cuts through!
+            clip_gain_db = abs_p.downcase.ends_with?("dance.ogg") ? 7.5_f32 : 0.0_f32
+            clips << TimeBake::AudioClipPlacement.new(abs_p, t_start, start_off, end_off, clip_gain_db)
           end
         end
       end
@@ -818,11 +849,11 @@ module SoloOasisAssetTools
     [
       {"bill1.png", "bill1.cbt", 256, true, 0.008_f32},
       {"bill2.png", "bill2.cbt", 256, true, 0.008_f32},
-      {"redacted.png", "bad.cbt", 128, true, 0.01_f32},
-      {"goodlist.png", "good.cbt", 128, true, 0.01_f32},
-      {"trump-drawing.png", "draw.cbt", 128, true, 0.01_f32},
+      {"redacted.png", "bad.cbt", 256, true, 0.01_f32},
+      {"goodlist.png", "good.cbt", 256, true, 0.01_f32},
+      {"trump-drawing.png", "draw.cbt", 256, true, 0.01_f32},
     ].each do |(src_fn, dst_fn, mdim, cut, psize)|
-      inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/the_press_conference", src_fn), File.join(out_dir, dst_fn), max_dim: mdim, alpha_cutout: cut)
+      inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/the_press_conference", src_fn), File.join(out_dir, dst_fn), max_dim: mdim, alpha_cutout: cut, nearest_scale: mdim >= 256)
       res.texture_slots += 1
       res.vram_bytes += inf.vram_bytes
       res.extra_floats << (inf.source_width.to_f32 * psize) << (inf.source_height.to_f32 * psize)

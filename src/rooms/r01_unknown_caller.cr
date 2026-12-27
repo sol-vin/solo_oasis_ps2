@@ -28,7 +28,7 @@ class RoomScene < SoloOasis::RoomBase
   def enter
     add_sprite("sp00.cbt", 0.0_f32, -3.80435_f32, 0.0_f32, 1.02_f32, 2.82_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
     lg = SoloOasis::UnknownCallerLogic.new(self)
-    lg.set_key_rect(0, 0.05038_f32, 0.02153_f32, 0.54408_f32, 0.20157_f32)
+    lg.set_key_rect(0, 0.05038_f32, 0.02153_f32, 0.26196_f32, 0.20157_f32)
     lg.set_key_rect(1, 0.38035_f32, 0.01957_f32, 0.25693_f32, 0.20548_f32)
     lg.set_key_rect(2, 0.70781_f32, 0.01957_f32, 0.25945_f32, 0.20352_f32)
     lg.set_key_rect(3, 0.05542_f32, 0.27984_f32, 0.25693_f32, 0.19961_f32)
@@ -37,7 +37,7 @@ class RoomScene < SoloOasis::RoomBase
     lg.set_key_rect(6, 0.06045_f32, 0.53425_f32, 0.25441_f32, 0.19374_f32)
     lg.set_key_rect(7, 0.38539_f32, 0.53033_f32, 0.24937_f32, 0.19961_f32)
     lg.set_key_rect(8, 0.71033_f32, 0.53229_f32, 0.25189_f32, 0.19569_f32)
-    lg.set_key_rect(9, 0.07305_f32, 0.64775_f32, 0.88917_f32, 0.3229_f32)
+    lg.set_key_rect(9, 0.07305_f32, 0.78278_f32, 0.24685_f32, 0.18787_f32)
     lg.set_key_rect(10, 0.39043_f32, 0.78278_f32, 0.24685_f32, 0.19178_f32)
     lg.set_key_rect(11, 0.71033_f32, 0.78278_f32, 0.24433_f32, 0.18591_f32)
     lg.set_key_rect(12, 0.94207_f32, 0.00391_f32, 0.04534_f32, 0.03523_f32)

@@ -51,13 +51,10 @@ module SoloOasis
       return if st.next_room >= 0
 
       if w.trigger_active?(101)
-        st.has_beef = true
         @base.request_transition(1) # R01: unknown_caller
       elsif w.trigger_active?(102)
-        st.has_chicken = true
         @base.request_transition(10) # R10: a_sunday_drive
       elsif w.trigger_active?(103)
-        st.has_veggie = true
         @base.request_transition(23) # R23: workplace-2025-gh
       elsif st.mushroom_unlocked? && w.trigger_active?(104)
         @base.request_transition(30) # R30: the_press_conference
@@ -65,13 +62,67 @@ module SoloOasis
       nil
     end
 
+    private def draw_ring_2d(cx : Float32, cy : Float32, r_in : Float32, r_out : Float32, col : Color) : Nil
+      segs = 24
+      step_rad = 6.2831853_f32 / segs.to_f32
+      prev_c = 1.0_f32
+      prev_s = 0.0_f32
+      i = 1
+      while i <= segs
+        ang = i == segs ? 0.0_f32 : (i.to_f32 * step_rad)
+        cur_c = Math.cos(ang).to_f32
+        cur_s = Math.sin(ang).to_f32
+        Citrine.draw_quad(
+          cx + prev_c * r_in, cy + prev_s * r_in,
+          cx + prev_c * r_out, cy + prev_s * r_out,
+          cx + cur_c * r_out, cy + cur_s * r_out,
+          cx + cur_c * r_in, cy + cur_s * r_in,
+          col
+        )
+        prev_c = cur_c
+        prev_s = cur_s
+        i += 1
+      end
+      nil
+    end
+
+    private def draw_track_circle(cx : Float32, cy : Float32, radius : Float32, thickness : Float32, col : Color, completed : Bool) : Nil
+      sh_a = ((col.a.to_i32 * 165) // 255).clamp(0, 255).to_u8
+      shadow = Color.new(12_u8, 10_u8, 16_u8, sh_a)
+      if completed
+        Citrine.draw_circle(cx, cy, radius + 1.1_f32, shadow)
+        Citrine.draw_circle(cx, cy, radius, col)
+      else
+        r_in = radius - thickness
+        r_in = 1.0_f32 if r_in < 1.0_f32
+        draw_ring_2d(cx, cy, (r_in - 0.8_f32 > 0.5_f32 ? r_in - 0.8_f32 : 0.5_f32), radius + 0.8_f32, shadow)
+        draw_ring_2d(cx, cy, r_in, radius, col)
+      end
+      nil
+    end
+
     def draw_2d_extra : Nil
       st = @base.state
-      Citrine.draw_circle(24, 424, 5, st.has_beef ? Color.new(212_u8, 72_u8, 60_u8, 230_u8) : Color.new(60_u8, 56_u8, 68_u8, 160_u8))
-      Citrine.draw_circle(40, 424, 5, st.has_chicken ? Color.new(236_u8, 184_u8, 58_u8, 230_u8) : Color.new(60_u8, 56_u8, 68_u8, 160_u8))
-      Citrine.draw_circle(56, 424, 5, st.has_veggie ? Color.new(78_u8, 192_u8, 108_u8, 230_u8) : Color.new(60_u8, 56_u8, 68_u8, 160_u8))
+      cy = 422.0_f32
+      rad = 7.0_f32
+      thk = 2.2_f32
+
+      # Order: Red (Beef), Green (Veggie), Yellow (Chicken), Purple (Poisonous Mushroom)
+      draw_track_circle(26.0_f32, cy, rad, thk, Color.new(232_u8, 64_u8, 56_u8, 245_u8), st.has_beef)
+      draw_track_circle(48.0_f32, cy, rad, thk, Color.new(72_u8, 208_u8, 104_u8, 245_u8), st.has_veggie)
+      draw_track_circle(70.0_f32, cy, rad, thk, Color.new(244_u8, 204_u8, 52_u8, 245_u8), st.has_chicken)
+
       if st.mushroom_unlocked?
-        Citrine.draw_circle(72, 424, 6, Color.new(186_u8, 84_u8, 234_u8, 245_u8))
+        if st.has_mushroom
+          draw_track_circle(92.0_f32, cy, rad, thk, Color.new(186_u8, 84_u8, 240_u8, 248_u8), true)
+        else
+          pulse = (Math.sin(@base.room_time * 5.2_f32).to_f32 + 1.0_f32) * 0.5_f32
+          halo_a = (60.0_f32 + pulse * 100.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
+          ring_a = (165.0_f32 + pulse * 90.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
+          p_rad = 6.5_f32 + pulse * 1.6_f32
+          draw_ring_2d(92.0_f32, cy, p_rad, p_rad + 1.8_f32, Color.new(210_u8, 120_u8, 255_u8, halo_a))
+          draw_track_circle(92.0_f32, cy, p_rad, 2.3_f32, Color.new(192_u8, 92_u8, 246_u8, ring_a), false)
+        end
       end
       nil
     end
@@ -1099,10 +1150,10 @@ module SoloOasis
       if @dead
         fps = @base.fps
         if fps.roll_deg < 90.0_f32
-          fps.roll_deg = (fps.roll_deg + dt * 180.0_f32).clamp(0.0_f32, 90.0_f32)
+          fps.roll_deg = (fps.roll_deg + dt * 90.0_f32).clamp(0.0_f32, 90.0_f32)
           fps.sync_camera!
         end
-        if fps.primary_interact_pressed?
+        if Citrine::Input.confirm_pressed?
           @dead = false
           @hp = 10
           @red_alpha = 0.0_f32
@@ -1119,14 +1170,15 @@ module SoloOasis
         @hp -= 1
         @hurt_cooldown = 0.45_f32
         @red_attack = true
-        @base.fps.apply_knockback(Vector3.new(0.0_f32, @base.fps.position.y, 0.0_f32), 6.5_f32, 4.8_f32)
 
         if @hp <= 0
           @dead = true
+          @base.fps.velocity = Vector3.zero
           @base.fps.locked = true
           @base.state.hide_titlecard = true
           @death_sfx.play
         else
+          @base.fps.apply_knockback(Vector3.new(-0.583_f32, @base.fps.position.y, 0.0_f32), 4.6_f32, 3.2_f32)
           @hurts.play_next
         end
       end
@@ -1154,7 +1206,7 @@ module SoloOasis
 
     def draw_2d_extra : Nil
       if !@dead && @hands_tex.valid?
-        @hands_tex.draw(160, 268, width: 320, height: 180)
+        @hands_tex.draw(128, 256, width: 384, height: 192)
       end
       if @red_alpha > 0.01_f32
         ra = (@red_alpha * 255.0_f32).clamp(0.0_f32, 220.0_f32).to_u8
@@ -1162,10 +1214,10 @@ module SoloOasis
       end
       if @dead
         fnt = @base.room_font
-        fnt.draw_centered("YOU HAVE DIED", 320, 108, 24, Color::White, true)
-        fnt.draw_centered("Your Score: 8,664,298", 320, 153, 17, Color.new(255_u8, 232_u8, 128_u8, 255_u8), true)
-        @reinc_tex.draw(224, 214, width: 192, height: 72) if @reinc_tex.valid?
-        fnt.draw_centered("PRESS X TO REINCARNATE", 320, 308, 14, Color::White, true)
+        fnt.draw_centered("YOU HAVE DIED", 320, 102, 32, Color::White, true)
+        fnt.draw_centered("Your Score: 8,664,298", 320, 154, 16, Color.new(255_u8, 232_u8, 128_u8, 255_u8), true)
+        @reinc_tex.draw(220, 212, width: 200, height: 70) if @reinc_tex.valid?
+        fnt.draw_centered("PRESS X TO REINCARNATE", 320, 308, 16, Color::White, true)
       end
       nil
     end
@@ -1191,6 +1243,7 @@ module SoloOasis
   class ToppleLogic
     @base : RoomBase
     @pawn_mdl : Model
+    @piece_mdl : Model
     @board_mdl : Model
     @clouds_tex : Texture
     @chimes : Citrine::Audio::SoundGroup
@@ -1207,6 +1260,7 @@ module SoloOasis
     def initialize(@base : RoomBase)
       @base.auto_hand_icon = false
       @pawn_mdl = Citrine.load_model(@base.asset_path("pawn.cbm"))
+      @piece_mdl = Citrine.load_model(@base.asset_path("piece.cbm"))
       @board_mdl = Citrine.load_model(@base.asset_path("board.cbm"))
       @clouds_tex = Texture.load(@base.asset_path("clouds.cbt"))
       @chimes = Citrine::Audio::SoundGroup.load([
@@ -1412,20 +1466,32 @@ module SoloOasis
         sin_o = Math.sin(@orbit_rad).to_f32
         up_axis = Vector3.up
         unit_scale = Vector3.one
+        has_piece = @piece_mdl.handle > 0_u32
         t = @base.room_time
         i = 0
         while i < @pawns.size
           pw = @pawns[i]
           ox = pw.base_pos.x * cos_o + pw.base_pos.z * sin_o
           oz = -pw.base_pos.x * sin_o + pw.base_pos.z * cos_o
-          idle_bob = Math.sin(t * 1.5707964_f32 + i.to_f32 * 0.7_f32).to_f32 * 0.24_f32
+          # `hoverContainer` y oscillation (`0.021..1.301`, center `0.661`, speed_scale `0.5..1.0`)
+          spd = 0.95_f32 + (i % 5).to_f32 * 0.14_f32
+          cont_y = pw.base_pos.y + 0.661_f32 + Math.sin(t * spd + i.to_f32 * 0.7_f32).to_f32 * 0.45_f32
           eased_h = pw.hover_t * pw.hover_t * (3.0_f32 - 2.0_f32 * pw.hover_t)
           lum = (eased_h * 255.0_f32).round.clamp(0.0_f32, 255.0_f32).to_u8
           tint = Color.new(lum, lum, lum, 255_u8)
           face_rad = Math.atan2(-ox, -oz).to_f32
+
+          if has_piece
+            Citrine.draw_model_ex(
+              @piece_mdl,
+              Vector3.new(ox, cont_y - 0.071_f32, oz),
+              up_axis, face_rad, unit_scale, Color::White
+            )
+          end
+
           Citrine.draw_model_ex(
             @pawn_mdl,
-            Vector3.new(ox, pw.base_pos.y + idle_bob + eased_h, oz),
+            Vector3.new(ox, cont_y + 0.042_f32 + eased_h * 0.91_f32, oz),
             up_axis, face_rad, unit_scale, tint
           )
           i += 1
@@ -1453,6 +1519,7 @@ module SoloOasis
 
     def on_exit : Nil
       Citrine.unload_model(@pawn_mdl) if @pawn_mdl.handle > 0_u32
+      Citrine.unload_model(@piece_mdl) if @piece_mdl.handle > 0_u32
       Citrine.unload_model(@board_mdl) if @board_mdl.handle > 0_u32
     end
   end
@@ -1509,44 +1576,50 @@ module SoloOasis
     def draw_3d_extra : Nil
       cam = @base.fps.camera
       t = @base.room_time
-      cy = -9.2_f32
+      cy = -9.72_f32
 
       if @sun_tex.valid?
         sframe = (t * 3.0_f32).to_i32 % 20
         Citrine::Billboard3D.draw_frame(
           cam, @sun_tex, Vector3.new(0.0_f32, cy, 0.0_f32),
-          3.4_f32, 3.4_f32, 5, 4, sframe,
-          mode: Citrine::Billboard3D::BillboardMode::FullView
+          3.8_f32, 3.8_f32, 5, 4, sframe,
+          mode: Citrine::Billboard3D::BillboardMode::YLocked
         )
       end
 
-      a1 = t * (6.2831853_f32 / 10.0_f32)
-      a2 = t * (6.2831853_f32 / 20.0_f32) + 1.2_f32
-      a3 = t * (6.2831853_f32 / 40.0_f32) + 2.7_f32
-      a4 = t * (6.2831853_f32 / 60.0_f32) + 4.4_f32
+      a_lava = t * (6.2831853_f32 / 20.0_f32)
+      a_terra = t * (6.2831853_f32 / 40.0_f32) + 1.2_f32
+      a_gas = t * (6.2831853_f32 / 60.0_f32) + 2.7_f32
+      a_ice = t * (6.2831853_f32 / 10.0_f32) + 0.8_f32
 
-      x1 = Math.cos(a1).to_f32 * 3.2_f32; y1 = cy + 0.2_f32; z1 = Math.sin(a1).to_f32 * 3.2_f32
-      x2 = Math.cos(a2).to_f32 * 5.2_f32; y2 = cy - 0.1_f32; z2 = Math.sin(a2).to_f32 * 5.2_f32
-      x3 = Math.cos(a3).to_f32 * 7.6_f32; y3 = cy + 0.35_f32; z3 = Math.sin(a3).to_f32 * 7.6_f32
-      x4 = Math.cos(a4).to_f32 * 10.0_f32; y4 = cy - 0.25_f32; z4 = Math.sin(a4).to_f32 * 10.0_f32
+      x1 = Math.sin(a_lava).to_f32 * 2.35_f32; y1 = -9.77_f32; z1 = -Math.cos(a_lava).to_f32 * 2.35_f32
+      x2 = Math.sin(a_terra).to_f32 * 5.13_f32; y2 = -9.81_f32; z2 = -Math.cos(a_terra).to_f32 * 5.13_f32
+      x3 = Math.sin(a_gas).to_f32 * 9.25_f32; y3 = -9.82_f32; z3 = -Math.cos(a_gas).to_f32 * 9.25_f32
+      # Ice Planet orbits Gas Giant at local radius 1.98m (`Gas Giant/Gas Giant/Ice Planet` in Godot!)
+      x4 = x3 - Math.cos(a_ice).to_f32 * 1.98_f32; y4 = y3; z4 = z3 + Math.sin(a_ice).to_f32 * 1.98_f32
+
+      w1 = 0.76_f32; h1 = 0.91_f32
+      w2 = 1.03_f32; h2 = 1.15_f32
+      w3 = 2.03_f32; h3 = 2.18_f32
+      w4 = 0.73_f32; h4 = 0.85_f32
 
       GL.push_matrix
       GL.load_identity
       GL.unbind_texture
       GL.blend_mode(GL::BLEND_ALPHA)
       GL.begin(GL::LINES)
-      GL.color(235_u8, 240_u8, 255_u8, 175_u8); GL.vertex(x1, y1 + 0.45_f32, z1); GL.color(235_u8, 240_u8, 255_u8, 12_u8); GL.vertex(x1, y1 + 14.0_f32, z1)
-      GL.color(235_u8, 240_u8, 255_u8, 175_u8); GL.vertex(x2, y2 + 0.60_f32, z2); GL.color(235_u8, 240_u8, 255_u8, 12_u8); GL.vertex(x2, y2 + 14.0_f32, z2)
-      GL.color(235_u8, 240_u8, 255_u8, 175_u8); GL.vertex(x3, y3 + 0.95_f32, z3); GL.color(235_u8, 240_u8, 255_u8, 12_u8); GL.vertex(x3, y3 + 14.0_f32, z3)
-      GL.color(235_u8, 240_u8, 255_u8, 175_u8); GL.vertex(x4, y4 + 0.65_f32, z4); GL.color(235_u8, 240_u8, 255_u8, 12_u8); GL.vertex(x4, y4 + 14.0_f32, z4)
+      GL.color(235_u8, 240_u8, 255_u8, 210_u8); GL.vertex(x1, y1 + h1 * 0.46_f32, z1); GL.color(235_u8, 240_u8, 255_u8, 16_u8); GL.vertex(x1, y1 + 16.0_f32, z1)
+      GL.color(235_u8, 240_u8, 255_u8, 210_u8); GL.vertex(x2, y2 + h2 * 0.47_f32, z2); GL.color(235_u8, 240_u8, 255_u8, 16_u8); GL.vertex(x2, y2 + 16.0_f32, z2)
+      GL.color(235_u8, 240_u8, 255_u8, 210_u8); GL.vertex(x3, y3 + h3 * 0.48_f32, z3); GL.color(235_u8, 240_u8, 255_u8, 16_u8); GL.vertex(x3, y3 + 16.0_f32, z3)
+      GL.color(235_u8, 240_u8, 255_u8, 210_u8); GL.vertex(x4, y4 + h4 * 0.46_f32, z4); GL.color(235_u8, 240_u8, 255_u8, 16_u8); GL.vertex(x4, y4 + 16.0_f32, z4)
       GL.end
       GL.blend_mode(GL::BLEND_NONE)
       GL.pop_matrix
 
-      Citrine::Billboard3D.draw(cam, @lava_tex, Vector3.new(x1, y1, z1), 0.95_f32, 0.95_f32, mode: Citrine::Billboard3D::BillboardMode::FullView) if @lava_tex.valid?
-      Citrine::Billboard3D.draw(cam, @terra_tex, Vector3.new(x2, y2, z2), 1.25_f32, 1.25_f32, mode: Citrine::Billboard3D::BillboardMode::FullView) if @terra_tex.valid?
-      Citrine::Billboard3D.draw(cam, @gas_tex, Vector3.new(x3, y3, z3), 1.95_f32, 1.95_f32, mode: Citrine::Billboard3D::BillboardMode::FullView) if @gas_tex.valid?
-      Citrine::Billboard3D.draw(cam, @ice_tex, Vector3.new(x4, y4, z4), 1.35_f32, 1.35_f32, mode: Citrine::Billboard3D::BillboardMode::FullView) if @ice_tex.valid?
+      Citrine::Billboard3D.draw(cam, @lava_tex, Vector3.new(x1, y1, z1), w1, h1, mode: Citrine::Billboard3D::BillboardMode::YLocked) if @lava_tex.valid?
+      Citrine::Billboard3D.draw(cam, @terra_tex, Vector3.new(x2, y2, z2), w2, h2, mode: Citrine::Billboard3D::BillboardMode::YLocked) if @terra_tex.valid?
+      Citrine::Billboard3D.draw(cam, @gas_tex, Vector3.new(x3, y3, z3), w3, h3, mode: Citrine::Billboard3D::BillboardMode::YLocked) if @gas_tex.valid?
+      Citrine::Billboard3D.draw(cam, @ice_tex, Vector3.new(x4, y4, z4), w4, h4, mode: Citrine::Billboard3D::BillboardMode::YLocked) if @ice_tex.valid?
 
       @stars.draw(cam)
       nil
@@ -1587,6 +1660,7 @@ module SoloOasis
     @base : RoomBase
     @coins : Citrine::Audio::SoundGroup
     @items : Array(TreasureItem)
+    @batch_texs : Array(Texture)
     @money : Int32
 
     def initialize(@base : RoomBase)
@@ -1594,11 +1668,24 @@ module SoloOasis
       @coins = Citrine::Audio::SoundGroup.new(Audio::Bus::SFX)
       8.times { |i| @coins.add(@base.asset_path("coin#{i}.vag")) }
       @items = [] of TreasureItem
+      @batch_texs = [] of Texture
       @money = 0
     end
 
     def add_item(uid : Int32, tex_rel : String, x : Float32, y : Float32, z : Float32, w : Float32, h : Float32, value : Int32) : Nil
       tex = tex_rel != "" ? @base.load_cached_texture(tex_rel) : Texture.new(0_u32, 0, 0)
+      if tex.handle > 0_u32
+        seen = false
+        ti = 0
+        while ti < @batch_texs.size
+          if @batch_texs[ti].handle == tex.handle
+            seen = true
+            break
+          end
+          ti += 1
+        end
+        @batch_texs << tex unless seen
+      end
       @items << TreasureItem.new(uid, tex, tex.handle > 0_u32, Vector3.new(x, y, z), w, h, value)
       nil
     end
@@ -1625,22 +1712,61 @@ module SoloOasis
     end
 
     def draw_3d_extra : Nil
+      return if @batch_texs.empty?
       cam = @base.fps.camera
+      cx = cam.position.x
+      cz = cam.position.z
       t = @base.room_time
-      i = 0
-      while i < @items.size
-        it = @items[i]
-        if !it.collected && it.has_tex
-          bob = (Math.sin(t * 2.8_f32 + i.to_f32 * 0.45_f32).to_f32 + 1.0_f32) * 0.07_f32
-          Citrine::Billboard3D.draw(
-            cam, it.tex,
-            Vector3.new(it.pos.x, it.pos.y + bob, it.pos.z),
-            it.w, it.h,
-            mode: Citrine::Billboard3D::BillboardMode::YLocked
-          )
+
+      GL.push_matrix
+      GL.load_identity
+      GL.cull_face(GL::CULL_NONE)
+      GL.tex_filter(false)
+      GL.tex_wrap(true)
+      GL.blend_mode(GL::BLEND_NONE)
+      GL.depth_mask(true)
+      GL.alpha_test(true, 24)
+
+      ti = 0
+      while ti < @batch_texs.size
+        btex = @batch_texs[ti]
+        th = btex.handle
+        GL.bind_texture(btex)
+        GL.begin(GL::QUADS)
+        GL.color(Color::White)
+
+        i = 0
+        while i < @items.size
+          it = @items[i]
+          if !it.collected && it.tex.handle == th
+            px = it.pos.x
+            py = it.pos.y + (Math.sin(t * 2.8_f32 + i.to_f32 * 0.45_f32).to_f32 + 1.0_f32) * 0.07_f32
+            pz = it.pos.z
+            dx = cx - px
+            dz = cz - pz
+            dlen = Math.sqrt(dx * dx + dz * dz).to_f32
+            hw = it.w * 0.5_f32
+            hh = it.h * 0.5_f32
+            rx = dlen > 0.0001_f32 ? ((dz / dlen) * hw) : hw
+            rz = dlen > 0.0001_f32 ? ((-dx / dlen) * hw) : 0.0_f32
+
+            GL.tex_coord(0.0_f32, 0.0_f32); GL.vertex(px - rx, py + hh, pz - rz)
+            GL.tex_coord(0.0_f32, 1.0_f32); GL.vertex(px - rx, py - hh, pz - rz)
+            GL.tex_coord(1.0_f32, 1.0_f32); GL.vertex(px + rx, py - hh, pz + rz)
+            GL.tex_coord(1.0_f32, 0.0_f32); GL.vertex(px + rx, py + hh, pz + rz)
+          end
+          i += 1
         end
-        i += 1
+
+        GL.end
+        ti += 1
       end
+
+      GL.alpha_test(false)
+      GL.tex_wrap(false)
+      GL.tex_filter(true)
+      GL.unbind_texture
+      GL.pop_matrix
       nil
     end
 

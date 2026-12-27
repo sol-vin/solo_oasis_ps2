@@ -208,17 +208,25 @@ module SoloOasisAssetTools
       spawn_yaw: spawn_yaw
     )
 
-    # Choose per-room max texture POT dimension so dense multi-prop rooms stay comfortably inside 1.1 MB VRAM
-    max_dim = case slug
-              when "medieval"
-                256
-              when "starting_room", "dungeon1", "dungeon2", "the_press_conference", "skull"
-                128
-              else
-                128
-              end
+    # Choose per-room prop (`max_dim`) & enclosure (`wall_dim`) POT budgets to maximize PS2 GS VRAM quality
+    # while keeping combined (Global 509 KB + Room) strictly inside the 1.75 MB GS VRAM budget!
+    max_dim, wall_dim = case slug
+                        when "starting_room"
+                          {128, 256}
+                        when "unknown_caller", "flyaway", "skull", "crystal", "the_press_conference", "credits"
+                          {256, 256}
+                        when "dungeon1", "dungeon2", "topple", "satan", "a_sunday_drive", "always_listening",
+                             "ghost_room", "medieval", "architect", "bathroom", "helicopter", "marblewolf",
+                             "flatgrass", "wraths_room", "workplace-2025-gh", "i_make_a_good_soup",
+                             "this_scene_took_12_hours_to_make", "train", "thebuns"
+                          {256, 512}
+                        when "sad_cactus", "pineapple", "space_room", "ready", "error", "how_to_strip_your_baby"
+                          {256, 256}
+                        else
+                          {256, 512}
+                        end
 
-    assembler = ModelAssembler.new(out_dir, max_tex_dim: max_dim)
+    assembler = ModelAssembler.new(out_dir, max_tex_dim: max_dim, wall_tex_dim: wall_dim, spatial_split: slug == "starting_room")
     build_room_enclosure!(slug, scene, room_node, rsize, assembler)
 
     # Static 3D MeshInstance3D / CSGBox3D / Instanced Sub-Scenes
@@ -281,7 +289,8 @@ module SoloOasisAssetTools
 
     # TitleCard (`tc.cbt`)
     if tc_node = scene.find_node("Room/TitleCard")
-      if t_inf = bake_texture_ref(tc_node.props["texture"]?, scene, File.join(out_dir, "tc.cbt"), max_dim: 256)
+      tc_mdim = (slug == "how_to_strip_your_baby") ? 512 : 256
+      if t_inf = bake_texture_ref(tc_node.props["texture"]?, scene, File.join(out_dir, "tc.cbt"), max_dim: tc_mdim)
         res.has_titlecard = true
         res.texture_slots += 1
         res.vram_bytes += t_inf.vram_bytes
@@ -570,7 +579,7 @@ module SoloOasisAssetTools
                 wh = sh.to_f32 * psize
               else
                 cand_fn = sprintf("ct%02d.cbt", click_tex_cache.size)
-                if inf = bake_texture_ref(tref, scene, File.join(out_dir, cand_fn), max_dim: 64, alpha_cutout: true)
+                if inf = bake_texture_ref(tref, scene, File.join(out_dir, cand_fn), max_dim: 128, alpha_cutout: true, nearest_scale: true)
                   res.texture_slots += 1
                   res.vram_bytes += inf.vram_bytes
                   click_tex_cache[tref] = {cand_fn, inf.source_width, inf.source_height}
@@ -644,6 +653,9 @@ module SoloOasisAssetTools
               next if cn.props["visible"]?.try(&.strip) == "false"
               if cn.type == "TextureRect"
                 t_out = sprintf("ov%d.cbt", ov_tex_seq)
+                pad_v_num = 1
+                pad_v_den = 1
+                pad_v_top = 0
                 inf = if slug == "medieval"
                         # Bake Death of King Arthur top title banner at crisp 512x64 resolution!
                         if tref = extract_ref(cn.props["texture"]?)
@@ -651,14 +663,58 @@ module SoloOasisAssetTools
                             TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 512, explicit_height: 64)
                           end
                         end
+                      elsif slug == "dungeon1" || slug == "dungeon2"
+                        # Losslessly center 256x67 pixel-art `textbox.png` onto a 256x128 transparent PSMT8 canvas
+                        # so zero pixel rows are dropped and the visible sign renders at exact 3.821:1 aspect ratio!
+                        if tref = extract_ref(cn.props["texture"]?)
+                          if text_r = scene.ext_resources[tref[1]]?
+                            src_p = res_to_abs(text_r.path)
+                            tw_s, th_s = TexCond.probe_image_size(src_p)
+                            if tw_s == 256 && th_s > 64 && th_s <= 128
+                              mem = IO::Memory.new(tw_s * th_s * 4)
+                              st = Process.run(
+                                "ffmpeg",
+                                ["-nostdin", "-v", "error", "-i", src_p, "-vf", "format=rgba", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+                                input: Process::Redirect::Close, output: mem, error: Process::Redirect::Close
+                              )
+                              raise "Failed decoding #{src_p}" unless st.success? && mem.to_slice.size >= tw_s * th_s * 4
+                              canvas = Bytes.new(256 * 128 * 4, 0_u8)
+                              pad_v_top = (128 - th_s) // 2
+                              pad_v_num = 128
+                              pad_v_den = th_s
+                              canvas[pad_v_top * 256 * 4, tw_s * th_s * 4].copy_from(mem.to_slice[0, tw_s * th_s * 4])
+                              t_pad, _ = TexCond.quantize_psmt8_adaptive(canvas, 256, 128, alpha_cutout: true)
+                              File.write(File.join(out_dir, t_out), t_pad.to_cbt)
+                              TexCond::ConditionedInfo.new(tw_s, th_s, 256, 128, t_pad.vram_bytes, true)
+                            else
+                              bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: 256)
+                            end
+                          end
+                        end
+                      elsif slug == "how_to_strip_your_baby"
+                        if tref = extract_ref(cn.props["texture"]?)
+                          if text_r = scene.ext_resources[tref[1]]?
+                            TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 512, explicit_height: 512)
+                          end
+                        end
                       else
-                        bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: 256)
+                        ov_mdim = (slug == "starting_room" || slug == "wraths_room" || slug == "train") ? 256 : 512
+                        bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: ov_mdim)
                       end
                 if inf
                   ov_tex_seq += 1
                   res.texture_slots += 1
                   res.vram_bytes += inf.vram_bytes
-                  rx, ry, rw_p, rh_p = compute_control_ps2_rect(cn, is_label: false, def_w: inf.source_width, def_h: inf.source_height)
+                  rx, ry, rw_p, rh_p = if slug == "how_to_strip_your_baby"
+                                         bg1.empty? ? {14, 8, 166, 169} : {20, 186, 152, 244}
+                                       else
+                                         compute_control_ps2_rect(cn, is_label: false, def_w: inf.source_width, def_h: inf.source_height)
+                                       end
+                  if pad_v_num != pad_v_den
+                    full_h = (rh_p * pad_v_num + (pad_v_den // 2)) // pad_v_den
+                    ry = ry - ((full_h * pad_v_top + (pad_v_num // 2)) // pad_v_num)
+                    rh_p = full_h
+                  end
                   if bg1.empty?
                     bg1 = t_out
                     x1, y1, w1, h1 = rx, ry, rw_p, rh_p
@@ -746,6 +802,7 @@ module SoloOasisAssetTools
       next if slug == "skull" || slug == "space_room" || slug == "helicopter"
       next if slug == "dungeon2" && fp.starts_with?("Node/")
       next if slug == "thebuns" && fp.includes?("Mookie")
+      next if slug == "wraths_room" && fp == "Wrath"
 
       tref = n.props["texture"]?
       next unless tref
@@ -761,8 +818,33 @@ module SoloOasisAssetTools
         t_fn, sw, sh = cached
       else
         cand_fn = sprintf("sp%02d.cbt", spr_tex_cache.size)
-        spr_mdim = (slug == "medieval") ? 512 : ((slug == "wraths_room") ? 256 : 128)
-        if inf = bake_texture_ref(tref, scene, File.join(out_dir, cand_fn), max_dim: spr_mdim, alpha_cutout: true)
+        spr_mdim = case slug
+                   when "medieval", "how_to_strip_your_baby", "satan", "bathroom", "workplace-2025-gh",
+                        "this_scene_took_12_hours_to_make", "thebuns", "the_press_conference"
+                     512
+                   else
+                     256
+                   end
+        inf = if slug == "how_to_strip_your_baby"
+                if et = extract_ref(tref)
+                  if text_r = scene.ext_resources[et[1]]?
+                    TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, cand_fn), explicit_width: 512, explicit_height: 512, alpha_cutout: true)
+                  end
+                end
+              elsif slug == "sad_cactus"
+                # Preserve every pixel of `cactus.png` (42x60) at crisp 2.1x..3x POT with nearest-neighbor scaling!
+                if et = extract_ref(tref)
+                  if text_r = scene.ext_resources[et[1]]?
+                    TexCond.condition_to_cbt(
+                      res_to_abs(text_r.path), File.join(out_dir, cand_fn),
+                      explicit_width: 128, explicit_height: 256, alpha_cutout: true, nearest_scale: true
+                    )
+                  end
+                end
+              else
+                bake_texture_ref(tref, scene, File.join(out_dir, cand_fn), max_dim: spr_mdim, alpha_cutout: true)
+              end
+        if inf
           res.texture_slots += 1
           res.vram_bytes += inf.vram_bytes
           spr_tex_cache[tref] = {cand_fn, inf.source_width, inf.source_height}
@@ -835,7 +917,7 @@ module SoloOasisAssetTools
         t_fn = cached[0]
       else
         cand_fn = sprintf("sp%02d.cbt", spr_tex_cache.size)
-        if inf = bake_texture_ref(tref, scene, File.join(out_dir, cand_fn), max_dim: 128, alpha_cutout: true)
+        if inf = bake_texture_ref(tref, scene, File.join(out_dir, cand_fn), max_dim: 256, alpha_cutout: true)
           res.texture_slots += 1
           res.vram_bytes += inf.vram_bytes
           spr_tex_cache[tref] = {cand_fn, inf.source_width, inf.source_height}
@@ -875,7 +957,7 @@ module SoloOasisAssetTools
                 when "starting_room" then {"rooms/starting_room/font.ttf", 18, true}
                 when "dungeon1"      then {"rooms/dungeon1/font.ttf", 16, true}
                 when "pineapple"     then {"font/room1font.ttf", 18, true}
-                when "sad_cactus"    then {"rooms/sad_cactus/font.ttf", 20, true}
+                when "sad_cactus"    then {"rooms/sad_cactus/font.ttf", 16, true}
                 when "topple"        then {"rooms/topple/PTSerif-Bold.ttf", 20, true}
                 when "dungeon2"      then {"rooms/dungeon2/font.ttf", 20, true}
                 when "marblewolf"    then {"rooms/marblewolf/MonoBold-backupz8jG0.ttf", 18, true}
@@ -932,20 +1014,37 @@ module SoloOasisAssetTools
 
       key_files.each_with_index do |kp, ki|
         k_rgba = decode_rgba_native.call(kp)
+        # Restrict bounding-box & composite scan to each button's own 3x4 keypad grid cell
+        # (or top-right X corner for key 12) so stray faint canvas pixels on `dialpad-1.png`
+        # and `dialpad-star.png` never stretch `1` or `*` highlights!
+        win_x0, win_x1, win_y0, win_y1 = if ki < 12
+                                           col_i = ki % 3
+                                           row_i = ki // 3
+                                           {
+                                             (col_i * src_w) // 3,
+                                             ((col_i + 1) * src_w) // 3,
+                                             (row_i * src_h) // 4,
+                                             ((row_i + 1) * src_h) // 4,
+                                           }
+                                         else
+                                           {(src_w * 4) // 5, src_w, 0, src_h // 6}
+                                         end
         min_x = src_w
         max_x = -1
         min_y = src_h
         max_y = -1
-        src_h.times do |y|
+        (win_y0...win_y1).each do |y|
           r_off = y * src_w * 4
-          src_w.times do |x|
+          (win_x0...win_x1).each do |x|
             off = r_off + x * 4
             ka = k_rgba[off + 3]
-            if ka >= 16_u8
-              min_x = x if x < min_x
-              max_x = x if x > max_x
-              min_y = y if y < min_y
-              max_y = y if y > max_y
+            if ka >= 32_u8
+              if ka >= 48_u8
+                min_x = x if x < min_x
+                max_x = x if x > max_x
+                min_y = y if y < min_y
+                max_y = y if y > max_y
+              end
               # Alpha-over composite onto native 397x511 dialpad canvas!
               if ka >= 250_u8
                 comp_rgba[off] = k_rgba[off]
@@ -1125,31 +1224,31 @@ module SoloOasisAssetTools
       ].map { |rel| File.join(SOUPJAM_ROOT, "rooms/flyaway/anims", rel) }
       ground_indices = (0..11).to_a + (28..31).to_a
       binf, bw_px, bh_px = pack_padded_bottom_spritesheet_cbt(
-        bird_ordered, File.join(out_dir, "bird.cbt"), 8, 4, 512, 256,
+        bird_ordered, File.join(out_dir, "bird.cbt"), 8, 4, 512, 512,
         alpha_cutout: true, crop_union_opaque: true, ground_frame_indices: ground_indices
       )
       res.texture_slots += 1; res.vram_bytes += binf.vram_bytes
       res.extra_floats << (bw_px.to_f32 * 0.005_f32) << (bh_px.to_f32 * 0.005_f32)
 
-      # Hands: 0=idle, 1=can_grab, 2..3=grab, 4..6=drop (`4x2` `512x256` crisp first-person hands)
+      # Hands: 0=idle, 1=can_grab, 2..3=grab, 4..6=drop (`4x2` `512x512` crisp first-person hands)
       hand_ordered = [
         "hands-on-arms/hands-on-arms003.png",
         "hands-on-arms/hands-on-arms004.png",
         "hands-on/hands-on005.png", "hands-on/hands-on006.png",
         "hands-off/hands-off0002.png", "hands-off/hands-off0003.png", "hands-off/hands-off0004.png",
       ].map { |rel| File.join(SOUPJAM_ROOT, "rooms/flyaway/anims", rel) }
-      hinf = TexCond.pack_spritesheet_cbt(hand_ordered, File.join(out_dir, "hands.cbt"), 4, 2, 512, 256, alpha_cutout: true)
+      hinf = TexCond.pack_spritesheet_cbt(hand_ordered, File.join(out_dir, "hands.cbt"), 4, 2, 512, 512, alpha_cutout: true)
       res.texture_slots += 1; res.vram_bytes += hinf.vram_bytes
     when "pineapple"
-      inf_a = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/pineapple/apple/apple2.png"), File.join(out_dir, "apple.cbt"), max_dim: 64, alpha_cutout: true)
+      inf_a = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/pineapple/apple/apple2.png"), File.join(out_dir, "apple.cbt"), max_dim: 64, alpha_cutout: true, nearest_scale: true)
       res.texture_slots += 1; res.vram_bytes += inf_a.vram_bytes
       if hnode = scene.find_node("Hand")
-        if hinf = bake_texture_ref(hnode.props["texture"]?, scene, File.join(out_dir, "hand.cbt"), max_dim: 128, alpha_cutout: true)
+        if hinf = bake_texture_ref(hnode.props["texture"]?, scene, File.join(out_dir, "hand.cbt"), max_dim: 256, alpha_cutout: true, nearest_scale: true)
           res.texture_slots += 1; res.vram_bytes += hinf.vram_bytes
         end
       end
       if hanode = scene.find_node("Hand/AppleImage")
-        if hainf = bake_texture_ref(hanode.props["texture"]?, scene, File.join(out_dir, "hand_ap.cbt"), max_dim: 64, alpha_cutout: true)
+        if hainf = bake_texture_ref(hanode.props["texture"]?, scene, File.join(out_dir, "hand_ap.cbt"), max_dim: 64, alpha_cutout: true, nearest_scale: true)
           res.texture_slots += 1; res.vram_bytes += hainf.vram_bytes
         end
       end
@@ -1175,30 +1274,20 @@ module SoloOasisAssetTools
           end
         end
       end
-      # Find tumbleweed texture from tumbleweed.material or fallback
-      tw_mat_p = File.join(SOUPJAM_ROOT, "rooms/sad_cactus/tumbleweed.material")
-      if File.exists?(tw_mat_p)
-        mdoc = Tscn.parse_file(tw_mat_p)
-        tref = mdoc.resource_props["shader_parameter/albedo_texture"]? || mdoc.resource_props["albedo_texture"]?
-        if inf = bake_texture_ref(tref, mdoc, File.join(out_dir, "weed.cbt"), max_dim: 64, alpha_cutout: true)
-          res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
-        end
-      end
-      if !File.exists?(File.join(out_dir, "weed.cbt"))
-        # Check any tumbleweed png in rooms/sad_cactus
-        Dir.glob("#{SOUPJAM_ROOT}/rooms/sad_cactus/*tumble*.png").first?.try do |tp|
-          inf = TexCond.condition_to_cbt(tp, File.join(out_dir, "weed.cbt"), max_dim: 64, alpha_cutout: true)
-          res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
-        end
+      # Bake `tumble.png` (34x32 1px brown pixel-art branches!) at 128x128 with `nearest_scale: true`
+      # so zero thin branch pixels suffer Lanczos alpha erosion!
+      Dir.glob("#{SOUPJAM_ROOT}/rooms/sad_cactus/*tumble*.png").first?.try do |tp|
+        inf = TexCond.condition_to_cbt(tp, File.join(out_dir, "weed.cbt"), explicit_width: 128, explicit_height: 128, alpha_cutout: true, nearest_scale: true)
+        res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
       end
       if hnode = scene.find_node("Hands")
-        if inf = bake_texture_ref(hnode.props["texture"]?, scene, File.join(out_dir, "hands.cbt"), max_dim: 256, alpha_cutout: true)
+        if inf = bake_texture_ref(hnode.props["texture"]?, scene, File.join(out_dir, "hands.cbt"), max_dim: 256, alpha_cutout: true, nearest_scale: true)
           res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
         end
       end
       r_p = File.join(SOUPJAM_ROOT, "rooms/sad_cactus/reincarnate.png")
       if File.exists?(r_p)
-        inf = TexCond.condition_to_cbt(r_p, File.join(out_dir, "reinc.cbt"), max_dim: 128)
+        inf = TexCond.condition_to_cbt(r_p, File.join(out_dir, "reinc.cbt"), explicit_width: 512, explicit_height: 128, alpha_cutout: true, nearest_scale: true)
         res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
       end
       (1..3).each do |hi|
@@ -1238,10 +1327,11 @@ module SoloOasisAssetTools
       ring_r[0] = ::Math.max(ring_r[0], ring_r[1] * 0.95_f32)
       ring_r[rings - 1] = 0.0_f32 # closed apex
 
+      pawn_scale = 1.3_f32
       pawn_mesh = Citrine::Importers::Mesh.new("pawn", 0)
       rings.times do |ri|
-        yy = pmin_y + (ri.to_f32 / (rings - 1).to_f32) * pspan_y
-        rr = ring_r[ri]
+        yy = (ri.to_f32 / (rings - 1).to_f32) * pspan_y * pawn_scale
+        rr = ring_r[ri] * pawn_scale
         segs.times do |si|
           ang = (si.to_f64 / segs.to_f64) * ::Math::PI * 2.0
           px = (::Math.cos(ang) * rr.to_f64).to_f32
@@ -1253,9 +1343,9 @@ module SoloOasisAssetTools
           pawn_mesh.bounds.update(px, yy, pz)
         end
       end
-      # Bottom cap center vertex
+      # Bottom cap center vertex (rebased at y = 0.0 so pawn rests flush on top of wood platform!)
       bot_c = pawn_mesh.vertex_count.to_u16
-      pawn_mesh.vertices << 0.0_f32 << pmin_y << 0.0_f32
+      pawn_mesh.vertices << 0.0_f32 << 0.0_f32 << 0.0_f32
       pawn_mesh.normals << 0.0_f32 << -1.0_f32 << 0.0_f32
       pawn_mesh.texcoords << 0.5_f32 << 0.0_f32
       pawn_mesh.colors << 255_u8 << 255_u8 << 255_u8 << 255_u8
@@ -1283,9 +1373,18 @@ module SoloOasisAssetTools
       p_mdl.recalculate_bounds
       File.write(File.join(out_dir, "pawn.cbm"), p_mdl.to_cbm)
 
+      # HoveringPawn wooden platform (`Piece`: BoxMesh(1.0, 0.17, 1.0) * 1.3 = 1.30m x 0.221m x 1.30m, `textures/peice.png`)!
+      pc_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/topple/textures/peice.png"), File.join(out_dir, "piece.cbt"), max_dim: 256)
+      res.texture_slots += 1; res.vram_bytes += pc_inf.vram_bytes
+      pc_mdl = Citrine::Importers::Model.new("piece")
+      pc_mdl.materials << Citrine::Importers::Material.new("piece_mat", "piece.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
+      pc_mdl.meshes << MeshImp.create_box(1.30_f32, 0.221_f32, 1.30_f32, 0, inward: false, subdiv: 1)
+      pc_mdl.recalculate_bounds
+      File.write(File.join(out_dir, "piece.cbm"), pc_mdl.to_cbm)
+
       # Center 3.75m x 0.075m x 3.75m Chessboard (`board.tscn` BoxMesh(1, 0.02, 1) * 15 * 0.25 = 3.75m!)
-      bd_top_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/topple/textures/board.png"), File.join(out_dir, "bd_top.cbt"), max_dim: 128)
-      bd_bot_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/topple/textures/board.jpg"), File.join(out_dir, "bd_bot.cbt"), max_dim: 128)
+      bd_top_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/topple/textures/board.png"), File.join(out_dir, "bd_top.cbt"), max_dim: 256)
+      bd_bot_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/topple/textures/board.jpg"), File.join(out_dir, "bd_bot.cbt"), max_dim: 256)
       res.texture_slots += 2; res.vram_bytes += bd_top_inf.vram_bytes + bd_bot_inf.vram_bytes
 
       bd_mdl = Citrine::Importers::Model.new("board")
@@ -1318,12 +1417,12 @@ module SoloOasisAssetTools
       [
         {"LavaPlanetOrnament.png", "lava.cbt", 128},
         {"TerraPlanetOrnament.png", "terra.cbt", 128},
-        {"GasGiantOrnament.png", "gas.cbt", 128},
+        {"GasGiantOrnament.png", "gas.cbt", 256},
         {"IcePlanetOrnament.png", "ice.cbt", 128},
-        {"1440986601-Sheet.png", "sun.cbt", 256},
+        {"1440986601-Sheet.png", "sun.cbt", 512},
         {"FallingStar-Sheet.png", "star.cbt", 32},
       ].each do |(src_fn, dst_fn, mdim)|
-        inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/space_room", src_fn), File.join(out_dir, dst_fn), max_dim: mdim, alpha_cutout: true)
+        inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/space_room", src_fn), File.join(out_dir, dst_fn), max_dim: mdim, alpha_cutout: true, nearest_scale: true)
         res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
       end
     when "dungeon2"
@@ -1338,13 +1437,13 @@ module SoloOasisAssetTools
         end
       end
     when "a_sunday_drive"
-      # Vertical-priority 640:448 (10:7) screen-cover center crop on `car.png` (320x211 -> 301x211)
+      # Vertical-priority 640:448 (10:7) screen-cover center crop on `car.png` (320x211 -> 301x211) at crisp 512x512!
       inf = TexCond.condition_to_cbt(
         File.join(SOUPJAM_ROOT, "rooms/a_sunday_drive/car.png"),
         File.join(out_dir, "car.cbt"),
         crop: TexCond::CropRect.new(9, 0, 301, 211),
-        explicit_width: 256, explicit_height: 256,
-        alpha_cutout: true
+        explicit_width: 512, explicit_height: 512,
+        alpha_cutout: true, nearest_scale: true
       )
       res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
       (1..2).each do |hi|
@@ -1352,27 +1451,27 @@ module SoloOasisAssetTools
         res.vag_slots += 1; res.spu_bytes += sb
       end
     when "always_listening"
-      # Preserve 49x15 horizontal rune banner aspect -> 64x16 POT texture!
+      # Preserve 49x15 horizontal rune banner aspect -> 64x16 POT texture with crisp nearest scaling!
       inf = TexCond.condition_to_cbt(
         File.join(SOUPJAM_ROOT, "rooms/always_listening/particle.png"),
         File.join(out_dir, "part.cbt"),
-        explicit_width: 64, explicit_height: 16
+        explicit_width: 64, explicit_height: 16, nearest_scale: true
       )
       res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
     when "skull"
-      # All 6 skull layers are full-canvas `200x350` -> bake at `128x256` so every pixel stays aligned!
+      # All 6 skull layers are full-canvas `200x350` -> bake above native at `256x512` (`nearest_scale: true`) so zero detail is lost!
       [
-        {"final/bg1.png", "sk_bg.cbt", 128, 256},
-        {"final/face1.png", "sk_face.cbt", 128, 256},
-        {"final/happy-eyes.png", "sk_hap.cbt", 128, 256},
-        {"final/target-eyes.png", "sk_trg.cbt", 128, 256},
-        {"final/regular-eyes.png", "sk_reg.cbt", 128, 256},
-        {"final/mouth1.png", "sk_mth.cbt", 128, 256},
-        {"vape.png", "vape.cbt", 128, 128},
-      ].each do |(srel, dfn, ew, eh)|
+        {"final/bg1.png", "sk_bg.cbt", 256, 512, true},
+        {"final/face1.png", "sk_face.cbt", 256, 512, true},
+        {"final/happy-eyes.png", "sk_hap.cbt", 256, 512, true},
+        {"final/target-eyes.png", "sk_trg.cbt", 256, 512, true},
+        {"final/regular-eyes.png", "sk_reg.cbt", 256, 512, true},
+        {"final/mouth1.png", "sk_mth.cbt", 256, 512, true},
+        {"vape.png", "vape.cbt", 256, 256, false},
+      ].each do |(srel, dfn, ew, eh, nsc)|
         ap = File.join(SOUPJAM_ROOT, "rooms/skull", srel)
         if File.exists?(ap)
-          inf = TexCond.condition_to_cbt(ap, File.join(out_dir, dfn), explicit_width: ew, explicit_height: eh, alpha_cutout: true)
+          inf = TexCond.condition_to_cbt(ap, File.join(out_dir, dfn), explicit_width: ew, explicit_height: eh, alpha_cutout: true, nearest_scale: nsc)
           res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
         end
       end
@@ -1397,12 +1496,12 @@ module SoloOasisAssetTools
       )
       vb_w2 = bake_strip_and_inverted_cbts(
         File.join(SOUPJAM_ROOT, "rooms/crystal/window2.png"),
-        169, 212, [0, 338, 507, 676, 845, 1014, 1183, 1352, 1521], 3, 3, 256, 256,
+        169, 212, [0, 338, 507, 676, 845, 1014, 1183, 1352, 1521], 3, 3, 512, 512,
         File.join(out_dir, "win2.cbt"), File.join(out_dir, "win2_i.cbt")
       )
       vb_w3 = bake_strip_and_inverted_cbts(
         File.join(SOUPJAM_ROOT, "rooms/crystal/window3.png"),
-        408, 176, (0..8).map { |i| i * 408 }, 3, 3, 256, 128,
+        408, 176, (0..8).map { |i| i * 408 }, 3, 3, 512, 256,
         File.join(out_dir, "win3.cbt"), File.join(out_dir, "win3_i.cbt")
       )
       res.texture_slots += 8
@@ -1412,7 +1511,7 @@ module SoloOasisAssetTools
         res.vag_slots += 1; res.spu_bytes += sb
       end
     when "architect"
-      inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/architect/lighterhand.png"), File.join(out_dir, "hand.cbt"), max_dim: 128, alpha_cutout: true)
+      inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/architect/lighterhand.png"), File.join(out_dir, "hand.cbt"), max_dim: 256, alpha_cutout: true, nearest_scale: true)
       res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
       if anode = scene.find_node("Area3D")
         ids = [] of String
@@ -1429,7 +1528,7 @@ module SoloOasisAssetTools
         end
       end
     when "bathroom"
-      inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/bathroom/yummers.png"), File.join(out_dir, "hand.cbt"), max_dim: 128, alpha_cutout: true)
+      inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/bathroom/yummers.png"), File.join(out_dir, "hand.cbt"), max_dim: 256, alpha_cutout: true, nearest_scale: true)
       res.texture_slots += 1; res.vram_bytes += inf.vram_bytes
       if anode = scene.find_node("Area3D")
         ids = [] of String
@@ -1446,20 +1545,20 @@ module SoloOasisAssetTools
         end
       end
     when "helicopter"
-      # Vertical-priority 640:448 (10:7) screen-cover center crop on `cockpit.png` (2000x1125 -> 1607x1125)
+      # Vertical-priority 640:448 (10:7) screen-cover center crop on `cockpit.png` (2000x1125 -> 1607x1125) at full 512x512!
       c_inf = TexCond.condition_to_cbt(
         File.join(SOUPJAM_ROOT, "rooms/helicopter/cockpit.png"),
         File.join(out_dir, "cockpit.cbt"),
         crop: TexCond::CropRect.new(196, 0, 1607, 1125),
-        explicit_width: 256, explicit_height: 256,
+        explicit_width: 512, explicit_height: 512,
         alpha_cutout: true
       )
-      cl_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/helicopter/cloud.png"), File.join(out_dir, "cloud.cbt"), max_dim: 128)
+      cl_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/helicopter/cloud.png"), File.join(out_dir, "cloud.cbt"), max_dim: 256)
       res.texture_slots += 2
       res.vram_bytes += c_inf.vram_bytes + cl_inf.vram_bytes
     when "marblewolf"
-      b_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/marblewolf/Ball 005 Hamster.jpg"), File.join(out_dir, "ball.cbt"), max_dim: 128)
-      cap_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/marblewolf/Small Capsule - Search Image - Copy.png"), File.join(out_dir, "capsule.cbt"), max_dim: 256)
+      b_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/marblewolf/Ball 005 Hamster.jpg"), File.join(out_dir, "ball.cbt"), max_dim: 512)
+      cap_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/marblewolf/Small Capsule - Search Image - Copy.png"), File.join(out_dir, "capsule.cbt"), max_dim: 512)
       res.texture_slots += 2; res.vram_bytes += b_inf.vram_bytes + cap_inf.vram_bytes
       b_mdl = Citrine::Importers::Model.new("ball")
       b_mdl.materials << Citrine::Importers::Material.new("ball_mat", "ball.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
@@ -1480,9 +1579,34 @@ module SoloOasisAssetTools
           end
         end
       end
+    when "wraths_room"
+      # Split `Center.png` (2500x500 shop counter + Wrath at `(-2.499445, -1.481174, 0)`, `10.125m x 2.025m`, `yaw = +PI/2`)
+      # into 3 flush non-overlapping tiles so Wrath AND `"wat u want"` (`x = 1080..1580, y = 0..500`) render inside
+      # the 1:1 `500x500 -> 512x512` center tile (~8x sharper) with zero Z-fighting!
+      wr_png = File.join(SOUPJAM_ROOT, "rooms/wraths_room/Center.png")
+      wr_l = TexCond.condition_to_cbt(
+        wr_png, File.join(out_dir, "wr_l.cbt"),
+        crop: TexCond::CropRect.new(0, 0, 1080, 500),
+        explicit_width: 256, explicit_height: 128, alpha_cutout: true
+      )
+      wr_c = TexCond.condition_to_cbt(
+        wr_png, File.join(out_dir, "wr_c.cbt"),
+        crop: TexCond::CropRect.new(1080, 0, 500, 500),
+        explicit_width: 512, explicit_height: 512, alpha_cutout: true
+      )
+      wr_r = TexCond.condition_to_cbt(
+        wr_png, File.join(out_dir, "wr_r.cbt"),
+        crop: TexCond::CropRect.new(1580, 0, 920, 500),
+        explicit_width: 256, explicit_height: 128, alpha_cutout: true
+      )
+      res.texture_slots += 3
+      res.vram_bytes += wr_l.vram_bytes + wr_c.vram_bytes + wr_r.vram_bytes
+      res.sprites << SpritePropMeta.new("wr_l.cbt", -2.499445_f32, -1.481174_f32, 2.8755_f32, 4.374_f32, 2.025_f32, 0, 1.5707964_f32, 0.0_f32, 0.0_f32, 255)
+      res.sprites << SpritePropMeta.new("wr_c.cbt", -2.499445_f32, -1.481174_f32, -0.324_f32, 2.025_f32, 2.025_f32, 0, 1.5707964_f32, 0.0_f32, 0.0_f32, 255)
+      res.sprites << SpritePropMeta.new("wr_r.cbt", -2.499445_f32, -1.481174_f32, -3.1995_f32, 3.726_f32, 2.025_f32, 0, 1.5707964_f32, 0.0_f32, 0.0_f32, 255)
     when "workplace-2025-gh"
       st_frames = (0..4).map { |i| File.join(SOUPJAM_ROOT, "rooms/workplace-2025-gh/static/frame_#{i}_delay-0.06s.png") }
-      sinf = TexCond.pack_spritesheet_cbt(st_frames, File.join(out_dir, "static.cbt"), 4, 2, 256, 128)
+      sinf = TexCond.pack_spritesheet_cbt(st_frames, File.join(out_dir, "static.cbt"), 4, 2, 512, 256)
       res.texture_slots += 1; res.vram_bytes += sinf.vram_bytes
     when "i_make_a_good_soup"
       # stfu_potato_pete.ogg has volume_db = +10.0 (~3.16x linear)!
@@ -1490,7 +1614,7 @@ module SoloOasisAssetTools
       res.vag_slots += 1; res.spu_bytes += sb
       res.extra_floats << dur
     when "thebuns"
-      minf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/thebuns/mookie.png"), File.join(out_dir, "mookie.cbt"), max_dim: 128, alpha_cutout: true)
+      minf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/thebuns/mookie.png"), File.join(out_dir, "mookie.cbt"), max_dim: 256, alpha_cutout: true, nearest_scale: true)
       res.texture_slots += 1; res.vram_bytes += minf.vram_bytes
       res.extra_floats << (minf.source_width.to_f32 * 0.01_f32) << (minf.source_height.to_f32 * 0.01_f32)
       if pnode = scene.find_node("Path3D")
@@ -1602,8 +1726,26 @@ module SoloOasisAssetTools
     t0 = Time.instant
     g_slots, g_vram, g_vags, g_spu = build_global_assets!
 
-    results = if global_only && File.exists?(File.join(OUT_ROOT, "build/asset_report.json"))
-                Array(RoomBuildResult).from_json(File.read(File.join(OUT_ROOT, "build/asset_report.json")))
+    only_arg = ARGV.find(&.starts_with?("--only="))
+    only_slugs = only_arg ? only_arg.sub("--only=", "").split(",").map(&.strip).reject(&.empty?).to_set : nil
+    report_path = File.join(OUT_ROOT, "build/asset_report.json")
+
+    results = if global_only && File.exists?(report_path)
+                Array(RoomBuildResult).from_json(File.read(report_path))
+              elsif only_slugs && File.exists?(report_path)
+                puts "\n=== [2/3] Selectively Re-Conditioning Rooms: #{only_slugs.to_a.join(", ")} ==="
+                prev = Array(RoomBuildResult).from_json(File.read(report_path))
+                arr = [] of RoomBuildResult
+                ROOM_SLUGS.each_with_index do |slug, idx|
+                  if only_slugs.includes?(slug)
+                    arr << build_room!(idx, slug)
+                  elsif existing_r = prev.find { |pr| pr.index == idx && pr.slug == slug }
+                    arr << existing_r
+                  else
+                    arr << build_room!(idx, slug)
+                  end
+                end
+                arr
               else
                 puts "\n=== [2/3] Conditioning All 32 Rooms (Geometry, Collisions, Audio, DSP, Timelines) ==="
                 arr = [] of RoomBuildResult

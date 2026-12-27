@@ -214,6 +214,16 @@ module SoloOasis
       nil
     end
 
+    private def mark_track_completed_if_final_room! : Nil
+      case @active_room
+      when  9 then @game.has_beef = true     # Final room of Beef track (R09 satan)
+      when 22 then @game.has_chicken = true  # Final room of Chicken track (R22 wraths_room)
+      when 29 then @game.has_veggie = true   # Final room of Veggie track (R29 thebuns)
+      when 31 then @game.has_mushroom = true # Final room of Mushroom track (R31 credits)
+      end
+      nil
+    end
+
     def begin_room_transition!(dest_room : Int32) : Nil
       flush_room_profiler!
       @initial_boot = false
@@ -359,6 +369,7 @@ module SoloOasis
 
       nxt = @game.next_room
       if nxt >= 0 && nxt < 32
+        mark_track_completed_if_final_room! if nxt == 0
         begin_room_transition!(nxt)
       end
       nil
@@ -401,6 +412,7 @@ module SoloOasis
           when 2
             @pause_page = PAUSE_CONTROLS
           else
+            mark_track_completed_if_final_room!
             Citrine.resume_stream
             begin_room_transition!(0)
           end

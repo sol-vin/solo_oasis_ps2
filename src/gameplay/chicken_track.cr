@@ -591,9 +591,11 @@ module SoloOasis
     def draw_3d_extra : Nil
       if @ball_mdl.handle > 0_u32 && @seq.loaded && @skin_track >= 0
         orb_p = @seq.sample_vec3(@skin_track, @base.room_time)
+        r_len = Math.sqrt(orb_p.x * orb_p.x + orb_p.z * orb_p.z).to_f32
+        roll_axis = r_len > 0.05_f32 ? Vector3.new(-orb_p.x / r_len, 0.0_f32, -orb_p.z / r_len) : Vector3.right
         Citrine.draw_model_ex(
           @ball_mdl, orb_p,
-          Vector3.right,
+          roll_axis,
           @roll_rad,
           Vector3.one,
           Color::White

@@ -16,6 +16,7 @@ module SoloOasis
     property has_beef : Bool
     property has_chicken : Bool
     property has_veggie : Bool
+    property has_mushroom : Bool
 
     # Active Room & Transition Request (-1 = stay, 0..31 = transition via Loading Screen)
     property current_room : Int32
@@ -39,6 +40,7 @@ module SoloOasis
       @has_beef = false
       @has_chicken = false
       @has_veggie = false
+      @has_mushroom = false
       @current_room = 0
       @next_room = -1
       @hand_alpha = 0

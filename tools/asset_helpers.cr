@@ -151,6 +151,16 @@ module SoloOasisAssetTools
     out
   end
 
+  # Detects genuine low-res pixel-art / native-POT textures (`<= 256px` in both axes) so upscaling or 1:1 POT mapping
+  # uses crisp nearest-neighbor (`flags=neighbor`), while higher-res photographic textures (`> 256px`) use Lanczos
+  # pre-filtering so GS nearest-neighbor screen sampling never skips 1px text strokes.
+  def self.should_nearest_scale?(abs_path : String, max_dim : Int32) : Bool
+    _ = max_dim
+    sw, sh = TexCond.probe_image_size(abs_path)
+    return false if sw <= 0 || sh <= 0
+    sw <= 256 && sh <= 256
+  end
+
   # Resolves any Godot Texture2D reference (ExtResource image, ExtResource .tres gradient,
   # SubResource GradientTexture1D/2D, NoiseTexture2D, or CompressedTexture2D) to a `.cbt` file.
   def self.bake_texture_ref(
@@ -159,6 +169,7 @@ module SoloOasisAssetTools
     out_path : String,
     max_dim : Int32 = 128,
     alpha_cutout : Bool = false,
+    nearest_scale : Bool? = nil,
   ) : TexCond::ConditionedInfo?
     ref = extract_ref(ref_expr)
     return nil unless ref
@@ -177,7 +188,8 @@ module SoloOasisAssetTools
         to_xy = Tscn.parse_vec2(tres_doc.resource_props["fill_to"]?, {1.0_f32, 0.0_f32})
         return TexCond.bake_gradient_cbt(stops, out_path, 32, 32, from_xy[0], from_xy[1], to_xy[0], to_xy[1])
       elsif File.exists?(abs_p)
-        return TexCond.condition_to_cbt(abs_p, out_path, max_dim: max_dim, alpha_cutout: alpha_cutout)
+        ns = nearest_scale.nil? ? should_nearest_scale?(abs_p, max_dim) : nearest_scale
+        return TexCond.condition_to_cbt(abs_p, out_path, max_dim: max_dim, alpha_cutout: alpha_cutout, nearest_scale: ns)
       end
     elsif kind == "SubResource"
       sub = scene.sub_resources[id]?
@@ -197,7 +209,8 @@ module SoloOasisAssetTools
         if lp = sub.props["load_path"]?
           abs_p = res_to_abs(unquote(lp))
           if File.exists?(abs_p) && !abs_p.ends_with?(".ctex")
-            return TexCond.condition_to_cbt(abs_p, out_path, max_dim: max_dim, alpha_cutout: alpha_cutout)
+            ns = nearest_scale.nil? ? should_nearest_scale?(abs_p, max_dim) : nearest_scale
+            return TexCond.condition_to_cbt(abs_p, out_path, max_dim: max_dim, alpha_cutout: alpha_cutout, nearest_scale: ns)
           end
         end
       end
@@ -594,11 +607,16 @@ module SoloOasisAssetTools
     end
 
     if is_label || gw >= 450.0_f32
-      px = (gx * kx).round.to_i
-      py = (gy * ky).round.to_i
       pw = (gw * kx).round.to_i.clamp(16, 640)
-      ph = if !is_label && (stretch == 4 || stretch == 5)
-             src_aspect = (def_w > 0 && def_h > 0) ? (def_h.to_f32 / def_w.to_f32) : (gh / ::Math.max(1.0_f32, gw))
+      px = if !is_label && (al - 0.5_f32).abs < 0.02_f32 && (ar - 0.5_f32).abs < 0.02_f32 && ((gx + gw * 0.5_f32) - 576.0_f32).abs < 12.0_f32
+             (640 - pw) // 2
+           else
+             (gx * kx).round.to_i
+           end
+      py = (gy * ky).round.to_i
+      uniform_tex = !is_label && (stretch == 4 || stretch == 5 || ((sc[0] - sc[1]).abs < 0.02_f32 && gw < 1050.0_f32))
+      ph = if uniform_tex
+             src_aspect = (def_w > 0 && def_h > 0 && (rw * def_h - rh * def_w).abs < rw * 4.0_f32) ? (def_h.to_f32 / def_w.to_f32) : (gh / ::Math.max(1.0_f32, gw))
              (pw.to_f32 * src_aspect).round.to_i.clamp(12, 448)
            else
              (gh * ky).round.to_i.clamp(16, 448)
@@ -634,10 +652,13 @@ module SoloOasisAssetTools
     getter meshes_by_mat : Hash(Int32, Array(Citrine::Importers::Mesh))
     getter out_dir : String
     getter max_tex_dim : Int32
+    getter wall_tex_dim : Int32
+    getter spatial_split : Bool
     property total_vram_bytes : Int32
     property tex_counter : Int32
 
-    def initialize(@out_dir : String, @max_tex_dim : Int32 = 128)
+    def initialize(@out_dir : String, @max_tex_dim : Int32 = 256, wall_tex_dim : Int32? = nil, @spatial_split : Bool = false)
+      @wall_tex_dim = wall_tex_dim || ::Math.min(512, @max_tex_dim * 2)
       @materials = [] of Citrine::Importers::Material
       @mat_lookup = Hash(String, Int32).new
       @tex_cache = Hash(String, Tuple(String, Int32)).new
@@ -647,14 +668,20 @@ module SoloOasisAssetTools
     end
 
     def ensure_cbt_from_file(abs_path : String, alpha_cutout : Bool = false, dim_override : Int32? = nil) : String
-      key = "file:#{abs_path}:#{alpha_cutout}:#{dim_override || @max_tex_dim}"
+      eff_dim = dim_override || @max_tex_dim
+      # Hero window views in `starting_room` get promoted to 256x256 while small furniture props stay 128x128
+      if dim_override.nil? && abs_path.downcase.gsub('\\', '/').includes?("starting_room/walls/window")
+        eff_dim = 256
+      end
+      key = "file:#{abs_path}:#{alpha_cutout}:#{eff_dim}"
       if cached = @tex_cache[key]?
         return cached[0]
       end
       short_name = sprintf("m%02d.cbt", @tex_counter)
       @tex_counter += 1
       out_p = File.join(@out_dir, short_name)
-      info = TexCond.condition_to_cbt(abs_path, out_p, max_dim: dim_override || @max_tex_dim, alpha_cutout: alpha_cutout)
+      ns = SoloOasisAssetTools.should_nearest_scale?(abs_path, eff_dim)
+      info = TexCond.condition_to_cbt(abs_path, out_p, max_dim: eff_dim, alpha_cutout: alpha_cutout, nearest_scale: ns)
       @total_vram_bytes += info.vram_bytes
       @tex_cache[key] = {short_name, info.vram_bytes}
       short_name
@@ -662,14 +689,24 @@ module SoloOasisAssetTools
 
     def ensure_cbt_from_ref(ref_expr : String?, scene : Tscn::SceneDocument, cache_tag : String, alpha_cutout : Bool = false, dim_override : Int32? = nil) : String
       return "" unless ref_expr
-      key = "ref:#{cache_tag}:#{ref_expr}:#{alpha_cutout}:#{dim_override || @max_tex_dim}"
+      eff_dim = dim_override || @max_tex_dim
+      if dim_override.nil?
+        if ref = SoloOasisAssetTools.extract_ref(ref_expr)
+          if ref[0] == "ExtResource"
+            if ext = scene.ext_resources[ref[1]]?
+              eff_dim = 256 if ext.path.downcase.includes?("starting_room/walls/window")
+            end
+          end
+        end
+      end
+      key = "ref:#{cache_tag}:#{ref_expr}:#{alpha_cutout}:#{eff_dim}"
       if cached = @tex_cache[key]?
         return cached[0]
       end
       short_name = sprintf("m%02d.cbt", @tex_counter)
       @tex_counter += 1
       out_p = File.join(@out_dir, short_name)
-      if info = SoloOasisAssetTools.bake_texture_ref(ref_expr, scene, out_p, max_dim: dim_override || @max_tex_dim, alpha_cutout: alpha_cutout)
+      if info = SoloOasisAssetTools.bake_texture_ref(ref_expr, scene, out_p, max_dim: eff_dim, alpha_cutout: alpha_cutout)
         @total_vram_bytes += info.vram_bytes
         @tex_cache[key] = {short_name, info.vram_bytes}
         short_name
@@ -703,20 +740,25 @@ module SoloOasisAssetTools
 
     def add_mesh(src_mesh : Citrine::Importers::Mesh, mat_idx : Int32, world_mat : StaticArray(Float32, 16)? = nil) : Nil
       return if src_mesh.indices.size < 3
-      buckets = (@meshes_by_mat[mat_idx] ||= [] of Citrine::Importers::Mesh)
+      wm = world_mat || Tscn.identity_mat4
+      bucket_key = if @spatial_split && src_mesh.bounds.max_x - src_mesh.bounds.min_x < 16.0_f32
+                     cx = wm[12]
+                     cz = wm[14]
+                     quad = (cx >= 0.0_f32 ? 1 : 0) + (cz >= 0.0_f32 ? 2 : 0)
+                     (mat_idx << 3) | (quad + 1)
+                   else
+                     mat_idx << 3
+                   end
+      buckets = (@meshes_by_mat[bucket_key] ||= [] of Citrine::Importers::Mesh)
 
       # Find or open a target mesh bucket with room for src_mesh vertices & indices
       target = buckets.last?
       if target.nil? || (target.vertex_count + src_mesh.vertex_count > 12_000) || (target.index_count + src_mesh.index_count > 18_000)
-        target = Citrine::Importers::Mesh.new("batch_m#{mat_idx}_#{buckets.size}", mat_idx)
+        target = Citrine::Importers::Mesh.new("batch_m#{mat_idx}_q#{bucket_key & 7}_#{buckets.size}", mat_idx)
         buckets << target
       end
 
-      if wm = world_mat
-        MeshImp.transform_and_append!(target, src_mesh, wm)
-      else
-        MeshImp.transform_and_append!(target, src_mesh, Tscn.identity_mat4)
-      end
+      MeshImp.transform_and_append!(target, src_mesh, wm)
     end
 
     def build_model(name : String, subdivide_edge : Float32 = 6.0_f32) : Citrine::Importers::Model

@@ -28,7 +28,7 @@ class RoomScene < SoloOasis::RoomBase
   def enter
     load_room_font!(true)
     add_sprite("sp00.cbt", 0.0_f32, -9.6_f32, 0.0_f32, 1.0_f32, 2.5_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
-    add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 147, 71, 346, 113, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
+    add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 147, 30, 346, 174, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
     lg = SoloOasis::Dungeon1Logic.new(self)
     lg.add_eye(0.0_f32, -9.58225_f32, 12.45019_f32, 0.8_f32, 0.8_f32, 0.0_f32)
     lg.add_eye(-4.73949_f32, -7.97803_f32, 12.45019_f32, 0.8_f32, 0.8_f32, 0.0_f32)
