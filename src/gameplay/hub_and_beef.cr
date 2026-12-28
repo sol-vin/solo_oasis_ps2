@@ -223,7 +223,6 @@ module SoloOasis
       @press_key = -1
       @press_t = 0.0_f32
       @base.fps.locked = true
-      @base.state.hide_titlecard = true
       @base.state.hand_alpha = 0
       @pickup_sfx.play
       nil
@@ -237,7 +236,6 @@ module SoloOasis
       @press_key = -1
       @press_t = 0.0_f32
       @base.fps.locked = false
-      @base.state.hide_titlecard = false
       @hangup_sfx.play
       nil
     end
@@ -415,7 +413,7 @@ module SoloOasis
       end
 
       if !@dialpad_open
-        if @base.fps.focused_user_id == 50 && @base.fps.primary_interact_pressed?
+        if @base.fps.focused_user_id == 50 && @base.interact_pressed?
           open_dialpad!
         end
         return
@@ -423,18 +421,9 @@ module SoloOasis
 
       @base.state.hand_alpha = 0
 
-      if Citrine::Input.cancel_pressed?
-        close_dialpad!
-        return
-      end
-
-      if Citrine::Input.pressed?(Button::Square) && @dialed.bytesize > 0
-        @dialed = @dialed[0, @dialed.bytesize - 1]
-      end
-
       @grid.update(dt)
 
-      if Citrine::Input.confirm_pressed?
+      if Controls.interact_pressed?
         press_key!(@grid.index)
       end
       nil
@@ -569,7 +558,7 @@ module SoloOasis
         end
       end
 
-      if @base.fps.focused_user_id >= 50 && @base.fps.primary_interact_pressed?
+      if @base.fps.focused_user_id >= 50 && @base.interact_pressed?
         @cups.play_random
         push_log_line!(@rng.rand(11))
       end
@@ -743,7 +732,7 @@ module SoloOasis
         end
       end
 
-      if fps.primary_interact_pressed?
+      if @base.interact_pressed?
         if @grabbed_idx >= 0
           gb = @birds[@grabbed_idx]
           sx = (ppos.x + fwd.x * 1.1_f32).clamp(-11.2_f32, 11.2_f32)
@@ -1047,7 +1036,7 @@ module SoloOasis
 
       @base.state.hand_alpha = (@focused_slot >= 0 && fps.held_rigid_slot < 0) ? 235 : 0
 
-      if fps.primary_interact_pressed?
+      if @base.interact_pressed?
         if fps.held_rigid_slot >= 0
           ld = fps.look_direction
           @pool.throw_held(
@@ -1157,7 +1146,7 @@ module SoloOasis
           fps.roll_deg = (fps.roll_deg + dt * 90.0_f32).clamp(0.0_f32, 90.0_f32)
           fps.sync_camera!
         end
-        if Citrine::Input.confirm_pressed?
+        if Controls.interact_pressed?
           @dead = false
           @hp = 10
           @red_alpha = 0.0_f32
@@ -1698,7 +1687,7 @@ module SoloOasis
     def step(dt : Float32) : Nil
       return if dt <= 0.0_f32
       f_uid = @base.fps.focused_user_id
-      if f_uid >= 50 && @base.fps.primary_interact_pressed?
+      if f_uid >= 50 && @base.interact_pressed?
         i = 0
         while i < @items.size
           it = @items[i]

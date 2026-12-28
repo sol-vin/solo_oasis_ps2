@@ -59,7 +59,7 @@ module SoloOasis
       @cooldown -= dt if @cooldown > 0.0_f32
       if @base.world.trigger_active?(10)
         @base.state.hand_alpha = 225
-        if @cooldown <= 0.0_f32 && @base.fps.primary_interact_pressed? && @pete_sfx.valid?
+        if @cooldown <= 0.0_f32 && @base.interact_pressed? && @pete_sfx.valid?
           @pete_sfx.play
           dur = @pete_sfx.duration
           @cooldown = dur > 0.3_f32 ? dur : 1.86_f32
@@ -269,7 +269,7 @@ module SoloOasis
       end
       @scroll_y += dt * 0.19_f32 unless @stopped
 
-      if @base.room_time >= 6.0_f32 && @base.fps.primary_interact_pressed? &&
+      if @base.room_time >= 6.0_f32 && @base.interact_pressed? &&
          @base.state.next_room < 0
         @base.request_transition(0)
       end

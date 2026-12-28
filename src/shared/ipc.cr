@@ -101,4 +101,36 @@ module SoloOasis
       end
     end
   end
+
+  # Unified DualShock 2 control mapping across Host UI and all 32 room overlays:
+  # - Analog Sticks : Move (Left Stick) & Look (Right Stick)
+  # - D-Pad         : Move Forward/Back & Turn Left/Right (Up/Down/Left/Right in UI)
+  # - Show Room Card: Circle, Triangle, R2, L2, Select, L3, R3
+  # - Pause         : Start
+  # - Interact      : All other buttons (Cross, Square, L1, R1)
+  module Controls
+    def self.show_room_card_down? : Bool
+      Citrine.button_down?(0, Button::Circle) || Citrine.button_down?(1, Button::Circle) ||
+        Citrine.button_down?(0, Button::Triangle) || Citrine.button_down?(1, Button::Triangle) ||
+        Citrine.button_down?(0, Button::R2) || Citrine.button_down?(1, Button::R2) ||
+        Citrine.button_down?(0, Button::L2) || Citrine.button_down?(1, Button::L2) ||
+        Citrine.button_down?(0, Button::Select) || Citrine.button_down?(1, Button::Select) ||
+        Citrine.button_down?(0, Button::L3) || Citrine.button_down?(1, Button::L3) ||
+        Citrine.button_down?(0, Button::R3) || Citrine.button_down?(1, Button::R3)
+    end
+
+    def self.interact_pressed? : Bool
+      Citrine.button_pressed?(0, Button::Cross) || Citrine.button_pressed?(1, Button::Cross) ||
+        Citrine.button_pressed?(0, Button::Square) || Citrine.button_pressed?(1, Button::Square) ||
+        Citrine.button_pressed?(0, Button::L1) || Citrine.button_pressed?(1, Button::L1) ||
+        Citrine.button_pressed?(0, Button::R1) || Citrine.button_pressed?(1, Button::R1)
+    end
+
+    def self.interact_down? : Bool
+      Citrine.button_down?(0, Button::Cross) || Citrine.button_down?(1, Button::Cross) ||
+        Citrine.button_down?(0, Button::Square) || Citrine.button_down?(1, Button::Square) ||
+        Citrine.button_down?(0, Button::L1) || Citrine.button_down?(1, Button::L1) ||
+        Citrine.button_down?(0, Button::R1) || Citrine.button_down?(1, Button::R1)
+    end
+  end
 end

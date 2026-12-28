@@ -580,19 +580,20 @@ module SoloOasisAssetTools
     assembler : ModelAssembler,
   ) : Nil
     rx, ry, rz = rsize
+    enc_cy = (slug == "architect") ? 2.0_f32 : 0.0_f32
     wall_defs = [
       {"Wall X+", "wall_x_plus_visible", "wall_x_plus_texture", {rz, ry}, {1.0_f32, 1.0_f32, 1.0_f32}, false,
-       StaticArray[0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, rx * 0.5_f32, 0.0_f32, 0.0_f32, 1.0_f32]},
+       StaticArray[0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, rx * 0.5_f32, enc_cy, 0.0_f32, 1.0_f32]},
       {"Wall X-", "wall_x_minus_visible", "wall_x_minus_texture", {rz, ry}, {-1.0_f32, 1.0_f32, 1.0_f32}, false,
-       StaticArray[0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, -rx * 0.5_f32, 0.0_f32, 0.0_f32, 1.0_f32]},
+       StaticArray[0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, -rx * 0.5_f32, enc_cy, 0.0_f32, 1.0_f32]},
       {"Wall Y+", "wall_y_plus_visible", "wall_y_plus_texture", {rz, rx}, {1.0_f32, 1.0_f32, 1.0_f32}, false,
-       StaticArray[0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, ry * 0.5_f32, 0.0_f32, 1.0_f32]},
+       StaticArray[0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, enc_cy + ry * 0.5_f32, 0.0_f32, 1.0_f32]},
       {"Wall Y-", "wall_y_minus_visible", "wall_y_minus_texture", {rz, rx}, {1.0_f32, 1.0_f32, 1.0_f32}, true,
-       StaticArray[0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, -ry * 0.5_f32, 0.0_f32, 1.0_f32]},
+       StaticArray[0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, enc_cy - ry * 0.5_f32, 0.0_f32, 1.0_f32]},
       {"Wall Z-", "wall_z_minus_visible", "wall_z_minus_texture", {rx, ry}, {1.0_f32, 1.0_f32, 1.0_f32}, false,
-       StaticArray[1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, -rz * 0.5_f32, 1.0_f32]},
+       StaticArray[1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, enc_cy, -rz * 0.5_f32, 1.0_f32]},
       {"Wall Z+", "wall_z_plus_visible", "wall_z_plus_texture", {rx, ry}, {-1.0_f32, 1.0_f32, 1.0_f32}, false,
-       StaticArray[1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, rz * 0.5_f32, 1.0_f32]},
+       StaticArray[1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, enc_cy, rz * 0.5_f32, 1.0_f32]},
     ]
 
     any_hidden = false
@@ -621,7 +622,7 @@ module SoloOasisAssetTools
       if wnode
         if m_ref = extract_ref(wnode.props["mesh"]?)
           if qsub = scene.sub_resources[m_ref[1]]?
-            quad_sz = Tscn.parse_vec2(qsub.props["size"]?, def_sz)
+            quad_sz = Tscn.parse_vec2(qsub.props["size"]?, def_sz) unless slug == "architect"
             if qmat_ref = extract_ref(qsub.props["material"]?)
               if msub = scene.sub_resources[qmat_ref[1]]?
                 tex_ref ||= msub.props["albedo_texture"]?
@@ -640,7 +641,8 @@ module SoloOasisAssetTools
 
       # `marblewolf` inherited `wall-secret.png` on `Wall X+` from `crystal`; use the purple `wall.png`
       # (`wall_x_minus_texture`) here so all 4 walls in `marblewolf` are purple while `crystal` keeps its secret wall.
-      if slug == "marblewolf" && wname == "Wall X+"
+      # `bathroom` replaces `walls-secret.png`'s tiny blurry baked-in smudge with crisp `bathroom_decal.png` on clean `walls.jpg`.
+      if (slug == "marblewolf" || slug == "bathroom") && wname == "Wall X+"
         tex_ref = room_node.try(&.props["wall_x_minus_texture"]?)
       end
 
@@ -672,6 +674,10 @@ module SoloOasisAssetTools
         # beyond ±12.5m while preserving exact world-triplanar UVs) and subdivide finely (28x28 = 3.71m tiles)
         # so PS2 GS affine screen-space fog interpolation never pulls distant white fog onto nearby grass!
         quad_sz = {::Math.min(quad_sz[0], 104.0_f32), ::Math.min(quad_sz[1], 104.0_f32)}
+      else
+        # Extend tangential wall/floor/ceiling span slightly behind neighboring perpendicular walls
+        # while popping each face slightly inward below so corner edges overlap cleanly without seams!
+        quad_sz = {quad_sz[0] + 0.032_f32, quad_sz[1] + 0.032_f32}
       end
       fogged_room = (slug == "flatgrass" || slug == "ghost_room" || slug == "always_listening")
       sub_x = if slug == "flatgrass" && wname == "Wall Y-"
@@ -688,7 +694,27 @@ module SoloOasisAssetTools
               else
                 2
               end
-      wmat = wnode ? scene.world_transform(wnode) : def_mat
+      raw_wmat = (wnode && slug != "architect") ? scene.world_transform(wnode) : def_mat
+      wmat = raw_wmat.dup
+      # Snap Godot `cos(PI/2) = -4.371139e-08` basis drift to exact orthogonal 0 / ±1
+      12.times do |bi|
+        bv = wmat[bi]
+        if bv.abs < 1.0e-5_f32
+          wmat[bi] = 0.0_f32
+        elsif (bv.abs - 1.0_f32).abs < 1.0e-5_f32
+          wmat[bi] = bv > 0.0_f32 ? 1.0_f32 : -1.0_f32
+        end
+      end
+      # Pop wall/floor/ceiling vertices slightly inward along inward face normal (8 mm walls/ceiling,
+      # 4 mm floor to preserve 31 mm clearance beneath starting_room's +35 mm rugs) to seal corner seams!
+      case wname
+      when "Wall X+" then wmat[12] = wmat[12] - 0.008_f32
+      when "Wall X-" then wmat[12] = wmat[12] + 0.008_f32
+      when "Wall Y+" then wmat[13] = wmat[13] - 0.008_f32
+      when "Wall Y-" then wmat[13] = wmat[13] + 0.004_f32
+      when "Wall Z-" then wmat[14] = wmat[14] + 0.008_f32
+      when "Wall Z+" then wmat[14] = wmat[14] - 0.008_f32
+      end
       qm = MeshImp.create_subdivided_quad(quad_sz[0], quad_sz[1], sub_x, sub_y, mat_idx)
       if tri_local
         MeshImp.apply_triplanar_uvs!(qm, wmat, tri_world, uv_sc, uv_off)

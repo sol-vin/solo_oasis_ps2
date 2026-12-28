@@ -40,9 +40,8 @@ module SoloOasis
     STATE_LOADING = 0
     STATE_PLAYING = 1
 
-    PAUSE_MAIN     = 0
-    PAUSE_OPTIONS  = 1
-    PAUSE_CONTROLS = 2
+    PAUSE_MAIN    = 0
+    PAUSE_OPTIONS = 1
 
     getter game : GameState
     getter state : Int32
@@ -51,7 +50,6 @@ module SoloOasis
     getter frame_count : Int32
 
     # Resident Global UI Textures, SpriteSheets, Font & Footsteps
-    @tex_ctrl : Texture
     @tex_pbg : Texture
     @tex_pttl : Texture
     @pbtn_sheet : SpriteSheet
@@ -100,7 +98,6 @@ module SoloOasis
 
       @game = GameState.new
 
-      @tex_ctrl = Texture.load("assets/global/ctrl.cbt")
       @tex_pbg = Texture.load("assets/global/p_bg.cbt")
       @tex_pttl = Texture.load("assets/global/p_ttl.cbt")
       @pbtn_sheet = SpriteSheet.load("assets/global/p_btn.cbt", 2, 3)
@@ -248,8 +245,11 @@ module SoloOasis
       @frame_count += 1
       @load_anim_t += dt
 
-      # Developer / PCSX2 Soak Chord (`Select + Triangle` toggles automated 32-room tour!)
-      if Citrine::Input.down?(Button::Select) && Citrine::Input.pressed?(Button::Triangle)
+      # Automated 32-room PCSX2 CI soak chord (`Select + L3 + R3 + Triangle`)
+      if Citrine::Input.down?(Button::Select) &&
+         Citrine::Input.down?(Button::L3) &&
+         Citrine::Input.down?(Button::R3) &&
+         Citrine::Input.pressed?(Button::Triangle)
         @game.auto_tour = @game.auto_tour == 0 ? 1 : 0
         puts "[SOLO_OASIS] AUTO_TOUR=#{@game.auto_tour}"
       end
@@ -311,7 +311,7 @@ module SoloOasis
       fast = @game.auto_tour != 0
       unload_f = 4
       mount_f = fast ? 9 : 22
-      done_f = fast ? 15 : 44
+      done_f = fast ? 15 : (@initial_boot ? 110 : 44)
 
       if @load_frame < unload_f
         @load_phase = 0
@@ -339,14 +339,6 @@ module SoloOasis
     end
 
     private def step_playing(dt : Float32) : Nil
-      if Citrine::Input.down?(Button::Select) && Citrine::Input.pressed?(Button::R1)
-        begin_room_transition!((@active_room + 1) % 32)
-        return
-      elsif Citrine::Input.down?(Button::Select) && Citrine::Input.pressed?(Button::L1)
-        begin_room_transition!((@active_room + 31) % 32)
-        return
-      end
-
       if Citrine::Input.pressed?(Button::Start)
         toggle_pause!
         return
@@ -399,31 +391,27 @@ module SoloOasis
 
       if @pause_page == PAUSE_MAIN
         if nav_u
-          @pause_sel = (@pause_sel + 3) % 4
+          @pause_sel = (@pause_sel + 2) % 3
         elsif nav_d
-          @pause_sel = (@pause_sel + 1) % 4
-        elsif Citrine::Input.pressed?(Button::Circle)
-          toggle_pause!
-        elsif Citrine::Input.confirm_pressed?
+          @pause_sel = (@pause_sel + 1) % 3
+        elsif Controls.interact_pressed?
           case @pause_sel
           when 0 then toggle_pause!
           when 1
             @pause_page = PAUSE_OPTIONS
             @pause_sel = 0
-          when 2
-            @pause_page = PAUSE_CONTROLS
           else
             mark_track_completed_if_final_room!
             Citrine.resume_stream
             begin_room_transition!(0)
           end
         end
-      elsif @pause_page == PAUSE_OPTIONS
+      else
         if nav_u
           @pause_sel = (@pause_sel + 2) % 3
         elsif nav_d
           @pause_sel = (@pause_sel + 1) % 3
-        elsif Citrine::Input.pressed?(Button::Circle) || (@pause_sel == 2 && Citrine::Input.confirm_pressed?)
+        elsif @pause_sel == 2 && Controls.interact_pressed?
           @pause_page = PAUSE_MAIN
           @pause_sel = 1
         elsif @pause_sel == 0
@@ -444,11 +432,6 @@ module SoloOasis
           end
           @game.look_sensitivity = s.to_f32 * 0.001_f32
         end
-      else
-        if Citrine::Input.pressed?(Button::Circle) || Citrine::Input.confirm_pressed?
-          @pause_page = PAUSE_MAIN
-          @pause_sel = 2
-        end
       end
       nil
     end
@@ -456,7 +439,7 @@ module SoloOasis
     def draw_frame : Nil
       if @state == STATE_LOADING
         if @initial_boot
-          LoadingScreen.draw_boot_logo(@tex_boot)
+          LoadingScreen.draw_boot_logo(@tex_boot, @tex_pttl)
         else
           LoadingScreen.draw(@target_room, @load_pct, @load_anim_t, @tex_lsky, @soups_sheet, @tex_boot)
         end
@@ -492,24 +475,25 @@ module SoloOasis
 
     private def draw_pause_menu : Nil
       Citrine.draw_rectangle(0, 0, 640, 448, Color.new(8_u8, 8_u8, 12_u8, 185_u8))
-      if @tex_pbg.valid?
-        @tex_pbg.draw(96, 36, width: 448, height: 376, tint: Color.new(255_u8, 255_u8, 255_u8, 235_u8))
-      else
-        Citrine.draw_rectangle(120, 48, 400, 352, Color.new(26_u8, 22_u8, 32_u8, 240_u8))
-      end
-
-      @tex_pttl.draw(190, 50, width: 260, height: 78) if @tex_pttl.valid?
 
       if @pause_page == PAUSE_MAIN
-        draw_btn_sheet_cell(0, 236, 150, 168, 44, @pause_sel == 0)
-        draw_btn_sheet_cell(1, 236, 204, 168, 44, @pause_sel == 1)
-        draw_btn_sheet_cell(2, 236, 258, 168, 44, @pause_sel == 2)
-        draw_btn_sheet_cell(3, 236, 312, 168, 44, @pause_sel == 3)
-      elsif @pause_page == PAUSE_OPTIONS
-        if @tex_obg.valid?
-          @tex_obg.draw(100, 114, width: 440, height: 280)
+        if @tex_pbg.valid?
+          @tex_pbg.draw(162, 16, width: 316, height: 416, tint: Color.new(255_u8, 255_u8, 255_u8, 240_u8))
         else
-          Citrine.draw_rectangle(100, 114, 440, 280, Color.new(242_u8, 245_u8, 250_u8, 255_u8))
+          Citrine.draw_rectangle(162, 16, 316, 416, Color.new(26_u8, 22_u8, 32_u8, 240_u8))
+        end
+
+        # `title.png` is 1650x928 (1.7780 : 1 = 16:9); 244x144 renders at 1.7785 : 1 on PS2 640x448!
+        @tex_pttl.draw(198, 38, width: 244, height: 144) if @tex_pttl.valid?
+
+        draw_btn_sheet_cell(0, 236, 206, 168, 44, @pause_sel == 0)
+        draw_btn_sheet_cell(1, 236, 266, 168, 44, @pause_sel == 1)
+        draw_btn_sheet_cell(3, 236, 326, 168, 44, @pause_sel == 2)
+      else
+        if @tex_obg.valid?
+          @tex_obg.draw(92, 86, width: 456, height: 276)
+        else
+          Citrine.draw_rectangle(92, 86, 456, 276, Color.new(242_u8, 245_u8, 250_u8, 255_u8))
         end
 
         vol = @game.master_volume_pct.clamp(0, 100)
@@ -518,31 +502,28 @@ module SoloOasis
         ink = Color.new(10_u8, 10_u8, 14_u8, 255_u8)
 
         if @pause_sel == 0 && @pbtn_sheet.valid?
-          @pbtn_sheet.draw(5, 112, 146, width: 26, height: 28)
+          @pbtn_sheet.draw(5, 112, 122, width: 26, height: 28)
         end
-        @ui_font.draw_centered("VOLUME:", 212, 144, 16, ink)
-        @ui_font.draw_centered("#{vol}%", 212, 165, 16, ink)
-        @tex_ruler.draw(296, 132, width: 208, height: 86) if @tex_ruler.valid?
+        @ui_font.draw_centered("VOLUME:", 212, 120, 16, ink)
+        @ui_font.draw_centered("#{vol}%", 212, 141, 16, ink)
+        @tex_ruler.draw(296, 108, width: 208, height: 86) if @tex_ruler.valid?
         if @tex_shand.valid?
           hx0 = 318 + (vol * 144) // 100
-          @tex_shand.draw(hx0, 138, width: 74, height: 65)
+          @tex_shand.draw(hx0, 114, width: 74, height: 65)
         end
 
         if @pause_sel == 1 && @pbtn_sheet.valid?
-          @pbtn_sheet.draw(5, 112, 232, width: 26, height: 28)
+          @pbtn_sheet.draw(5, 112, 208, width: 26, height: 28)
         end
-        @ui_font.draw_centered("SENSITIVITY:", 212, 230, 16, ink)
-        @ui_font.draw_centered("#{sens_pct}%", 212, 251, 16, ink)
-        @tex_ruler.draw(296, 218, width: 208, height: 86) if @tex_ruler.valid?
+        @ui_font.draw_centered("SENSITIVITY:", 212, 206, 16, ink)
+        @ui_font.draw_centered("#{sens_pct}%", 212, 227, 16, ink)
+        @tex_ruler.draw(296, 194, width: 208, height: 86) if @tex_ruler.valid?
         if @tex_shand.valid?
           hx1 = 318 + (sens_pct * 144) // 100
-          @tex_shand.draw(hx1, 224, width: 74, height: 65)
+          @tex_shand.draw(hx1, 200, width: 74, height: 65)
         end
 
-        draw_btn_sheet_cell(4, 260, 334, 120, 46, @pause_sel == 2)
-      else
-        @tex_ctrl.draw(144, 134, width: 352, height: 218) if @tex_ctrl.valid?
-        draw_btn_sheet_cell(4, 246, 358, 148, 40, true)
+        draw_btn_sheet_cell(4, 260, 308, 120, 44, @pause_sel == 2)
       end
       nil
     end

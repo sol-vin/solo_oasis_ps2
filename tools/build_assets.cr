@@ -27,6 +27,9 @@ module SoloOasisAssetTools
     point_size : Int32 = 20,
     line_step : Int32 = 24,
     top_pad : Int32 = 12,
+    r : UInt8 = 255_u8,
+    g_col : UInt8 = 255_u8,
+    b : UInt8 = 255_u8,
   ) : TexCond::ConditionedInfo
     Dir.mkdir_p(File.dirname(dst_abs))
     bmp_font = FontImp.import_ttf(File.read(font_abs).to_slice, point_size: point_size, pixel_snap: true)
@@ -67,9 +70,9 @@ module SoloOasisAssetTools
                 a = apx[sy * aw + sx]
                 if a >= 96_u8
                   off = (dy * width + dx) << 2
-                  rgba[off] = 255_u8
-                  rgba[off + 1] = 255_u8
-                  rgba[off + 2] = 255_u8
+                  rgba[off] = r
+                  rgba[off + 1] = g_col
+                  rgba[off + 2] = b
                   rgba[off + 3] = 255_u8
                 end
               end
@@ -90,16 +93,16 @@ module SoloOasisAssetTools
   def self.build_global_assets! : Tuple(Int32, Int32, Int32, Int32)
     puts "=== [1/3] Building Global UI & Default Footstep Assets ==="
     Dir.mkdir_p(GLOBAL_OUT)
+    File.delete(File.join(GLOBAL_OUT, "ctrl.cbt")) if File.exists?(File.join(GLOBAL_OUT, "ctrl.cbt"))
     g_slots = 0
     g_vram = 0
     g_vags = 0
     g_spu = 0
 
     ui_tex_list = [
-      {"images/in-game/controls.png", "ctrl.cbt", 256, false},
       {"images/in-game/main_menu/bg.png", "p_bg.cbt", 256, false},
-      {"images/in-game/main_menu/title.png", "p_ttl.cbt", 256, true},
-      {"images/in-game/main_menu/options-bg.png", "o_bg.cbt", 256, false},
+      {"images/in-game/main_menu/title.png", "p_ttl.cbt", 512, true},
+      {"images/in-game/main_menu/options-bg.png", "o_bg.cbt", 128, false},
       {"images/in-game/main_menu/ruler.png", "ruler.cbt", 256, true},
       {"images/in-game/main_menu/slider-hand.png", "s_hand.cbt", 128, true},
       {"rooms/dungeon1/hand.png", "hand.cbt", 64, true},
@@ -196,6 +199,11 @@ module SoloOasisAssetTools
     next_slug = unquote(room_node.try(&.props["next_room"]?))
     next_idx = next_slug.empty? ? 0 : room_index_for_slug(next_slug)
     rsize = Tscn.parse_vec3(room_node.try(&.props["room_size"]?), {25.0_f32, 25.0_f32, 25.0_f32})
+    if slug == "architect"
+      # Expand Architect room from 10x5.6x10 to 22x9.6x22 (anchoring floor at y = -2.8 via enc_cy = +2.0)
+      # so the player has ~6.84m behind spawn instead of 0.84m and won't accidentally back into an exit wall!
+      rsize = {22.0_f32, 9.6_f32, 22.0_f32}
+    end
 
     spawn_pos = if sp = scene.find_node("Room/Player Spawn")
                   wt = scene.world_transform(sp)
@@ -273,6 +281,63 @@ module SoloOasisAssetTools
         bar = MeshImp.create_box(bx, by, bz, wht_mat)
         assembler.add_mesh(bar, wht_mat, StaticArray[1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, px, py, pz, 1.0_f32])
       end
+    elsif slug == "bathroom"
+      # Crisp transparent-background wall graffiti decal (`bathroom_decal.png`: "For a good time call 766-7474")
+      # placed flush on a uniform bright white wall spot on `Wall X+` (`x = +7.475m`, `y = +1.28m`, `z = +2.55m`, `0.62m x 0.62m`).
+      bdec_src = File.join(OUT_ROOT, "bathroom_decal.png")
+      raise "Missing bathroom_decal.png at #{bdec_src}" unless File.exists?(bdec_src)
+      bdec_inf = TexCond.condition_to_cbt(
+        bdec_src, File.join(out_dir, "bdec.cbt"),
+        explicit_width: 128, explicit_height: 128,
+        alpha_cutout: true, nearest_scale: true
+      )
+      assembler.tex_cache["bathroom_decal"] = {"bdec.cbt", bdec_inf.vram_bytes}
+      assembler.total_vram_bytes += bdec_inf.vram_bytes
+      bdec_mat = assembler.ensure_material("bdec.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+      bdec_q = MeshImp.create_subdivided_quad(0.62_f32, 0.62_f32, 1, 1, bdec_mat)
+      eps128 = 0.5_f32 / 128.0_f32
+      MeshImp.apply_uv_transform!(bdec_q, 1.0_f32 - 2.0_f32 * eps128, 1.0_f32 - 2.0_f32 * eps128, eps128, eps128)
+      assembler.add_mesh(
+        bdec_q, bdec_mat,
+        StaticArray[
+          0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32,
+          0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32,
+          -1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32,
+          7.475_f32, 1.28_f32, 2.55_f32, 1.0_f32,
+        ]
+      )
+    elsif slug == "space_room"
+      # Deep-purple `THE-MOON` easter-egg ceiling decal (`256x64` transparent-background `.cbt` rendered with `room2font2.ttf`)
+      # mounted facing downward (`-Y`) on the `y = +12.35m` ceiling plane (`7.6m x 1.9m` at `x = +7.5m, z = 0.0m`).
+      moon_inf = bake_text_panel_cbt(
+        ["THE-MOON"],
+        File.join(SOUPJAM_ROOT, "font/room2font2.ttf"),
+        File.join(out_dir, "m_moon.cbt"),
+        width: 256,
+        height: 64,
+        point_size: 42,
+        line_step: 48,
+        top_pad: 8,
+        r: 112_u8,
+        g_col: 34_u8,
+        b: 176_u8
+      )
+      assembler.tex_cache["space_moon_decal"] = {"m_moon.cbt", moon_inf.vram_bytes}
+      assembler.total_vram_bytes += moon_inf.vram_bytes
+      moon_mat = assembler.ensure_material("m_moon.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+      moon_q = MeshImp.create_subdivided_quad(7.6_f32, 1.9_f32, 2, 1, moon_mat)
+      eps_u = 0.5_f32 / 256.0_f32
+      eps_v = 0.5_f32 / 64.0_f32
+      MeshImp.apply_uv_transform!(moon_q, 1.0_f32 - 2.0_f32 * eps_u, 1.0_f32 - 2.0_f32 * eps_v, eps_u, eps_v)
+      assembler.add_mesh(
+        moon_q, moon_mat,
+        StaticArray[
+          0.0_f32, 0.0_f32, -1.0_f32, 0.0_f32,
+          1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32,
+          0.0_f32, -1.0_f32, 0.0_f32, 0.0_f32,
+          7.5_f32, 12.35_f32, 0.0_f32, 1.0_f32,
+        ]
+      )
     end
 
     # Hardware STQ + 5-plane Sutherland-Hodgman frustum clipping handles large polygons directly;
@@ -453,6 +518,7 @@ module SoloOasisAssetTools
     hx_w = rsize[0] * 0.5_f32
     hy_w = rsize[1] * 0.6_f32
     hz_w = rsize[2] * 0.5_f32
+    wall_cy = (slug == "architect") ? 2.0_f32 : 0.0_f32
     is_exit = (slug != "starting_room")
     w_layer = is_exit ? layer_exit : layer_world
     w_uid = is_exit ? 1_u16 : 0_u16
@@ -464,7 +530,7 @@ module SoloOasisAssetTools
     ].each do |(wx, wz, ex, ey, ez)|
       colliders << ColBake::ColliderSpec.new(
         kind: ColBake::ShapeKind::AABB, is_trigger: is_exit, layer: w_layer, user_id: w_uid,
-        cx: wx, cy: 0.0_f32, cz: wz, ex: ex, ey: ey, ez: ez
+        cx: wx, cy: wall_cy, cz: wz, ex: ex, ey: ey, ez: ez
       )
     end
 
@@ -1181,24 +1247,43 @@ module SoloOasisAssetTools
       end
 
       # On-demand 8 kHz telephone call `.vag` files (only 1 loaded into SPU2 at a time!)
-      call_numbers = [
-        "*67", "*69", "2733487", "2797825", "2874527", "4839333", "5237483",
-        "5558689", "5558986", "8432867", "8436397", "8436666", "8438775",
-        "8664298", "8687867", "7667474", "174663#", "5707025", "911", "3621",
+      # Explicitly mapped to each dedicated audio file in `rooms/unknown_caller/calls/` so
+      # `279-7825` -> `279-7825.ogg` and `843-6397` -> `843-6397.ogg` (fixing `.tscn` duplicate stream refs!).
+      call_specs = [
+        {"*67", "67.ogg", 1.0_f32},
+        {"*69", "69.ogg", 1.0_f32},
+        {"2733487", "273-3487.ogg", 1.0_f32},
+        {"2797825", "279-7825.ogg", 1.0_f32},
+        {"2874527", "287-4527.ogg", 1.0_f32},
+        {"4839333", "483-9333.ogg", 1.0_f32},
+        {"5237483", "523-7483.ogg", 1.0_f32},
+        {"5558689", "555-8689.ogg", 2.4_f32},
+        {"5558986", "555-8986.ogg", 2.4_f32},
+        {"8432867", "843-2867.ogg", 1.0_f32},
+        {"8436397", "843-6397.ogg", 1.0_f32},
+        {"8436666", "843-6666.ogg", 1.0_f32},
+        {"8438775", "843-8775.ogg", 1.0_f32},
+        {"8664298", "866-4298.ogg", 1.0_f32},
+        {"8687867", "868-7867.ogg", 1.0_f32},
+        {"7667474", "766-7474.ogg", 1.0_f32},
+        {"174663#", "174663pound.ogg", 1.0_f32},
+        {"5707025", "570-7025.ogg", 1.0_f32},
+        {"911", "911.ogg", 1.0_f32},
+        {"3621", "3621.mp3", 1.0_f32},
       ]
       max_call_spu = 0
-      call_numbers.each_with_index do |num, ci|
-        if cnode = scene.find_node("Payphone/Dialpad/Calls/#{num}")
-          if sref = extract_ref(cnode.props["stream"]?)
-            if sext = scene.ext_resources[sref[1]]?
-              vfn = sprintf("call%02d.vag", ci)
-              sb = bake_vag(res_to_abs(sext.path), File.join(out_dir, vfn), 8_000)
-              max_call_spu = sb if sb > max_call_spu
-              # Store approximate duration in extra_floats (sb / 4571.0 bytes/sec at 8kHz ADPCM)
-              res.extra_floats << (sb.to_f32 / 4571.0_f32)
-            end
-          end
-        end
+      call_specs.each_with_index do |(num, call_fn, cgain), ci|
+        src_call = File.join(SOUPJAM_ROOT, "rooms/unknown_caller/calls", call_fn)
+        raise "Missing unknown_caller call audio for #{num}: #{src_call}" unless File.exists?(src_call)
+        vfn = sprintf("call%02d.vag", ci)
+        sb = if (cgain - 1.0_f32).abs > 0.01_f32
+               bake_vag_gain(src_call, File.join(out_dir, vfn), 8_000, gain: cgain)[0]
+             else
+               bake_vag(src_call, File.join(out_dir, vfn), 8_000)
+             end
+        max_call_spu = sb if sb > max_call_spu
+        # Store approximate duration in extra_floats (sb / 4571.0 bytes/sec at 8kHz ADPCM)
+        res.extra_floats << (sb.to_f32 / 4571.0_f32)
       end
       # Wrong Number 0, Wrong Number 1, Busy 0
       if wn = scene.find_node("Payphone/Dialpad/Calls/Wrong Number")

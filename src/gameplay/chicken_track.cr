@@ -35,7 +35,7 @@ module SoloOasis
 
     def step(dt : Float32) : Nil
       return if dt <= 0.0_f32
-      if @base.fps.primary_interact_pressed?
+      if @base.interact_pressed?
         @horns.play_next
       end
       nil
@@ -175,7 +175,7 @@ module SoloOasis
       lerp_k = (30.0_f32 * dt).clamp(0.0_f32, 1.0_f32)
       @mouth_y += (target_my - @mouth_y) * lerp_k
 
-      if !@has_vape && @base.fps.focused_user_id == 50 && @base.fps.primary_interact_pressed?
+      if !@has_vape && @base.fps.focused_user_id == 50 && @base.interact_pressed?
         @has_vape = true
         cidx = @base.fps.focused_collider_index
         @base.world.set_collider_enabled(cidx, false) if cidx >= 0
@@ -328,7 +328,7 @@ module SoloOasis
       @base.state.hand_alpha = 0
       if in_zone
         @popup_alpha = (@popup_alpha + dt * 2.0_f32).clamp(0.0_f32, 1.0_f32)
-        if @base.fps.primary_interact_pressed?
+        if @base.interact_pressed?
           slot = @rng.rand(NUM_ITEMS)
           @win_inv[slot] = !@win_inv[slot]
           @keys.play_random

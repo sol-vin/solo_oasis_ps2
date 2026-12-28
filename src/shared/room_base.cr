@@ -192,6 +192,7 @@ module SoloOasis
       @world = Citrine::Collision3D::CollisionWorld3D.load(asset_path("world.ccol"), extra_colliders)
 
       @fps = Citrine::FPS::FPSController3D.new(spawn_pos, spawn_yaw, 0.0_f32)
+      @fps.dpad_turn = true
       @fps.look_sensitivity = @state.look_sensitivity.clamp(0.4_f32, 9.0_f32)
       @fps.sync_camera!
 
@@ -451,6 +452,21 @@ module SoloOasis
       nil
     end
 
+    def interact_pressed? : Bool
+      return false if @fps.locked
+      key_ez = Citrine::Input::Keyboard.connected? && (
+        Citrine::Input::Keyboard.key_pressed?(Citrine::Input::Keyboard::KEY_E) ||
+        Citrine::Input::Keyboard.key_pressed?(Citrine::Input::Keyboard::KEY_Z)
+      )
+      Controls.interact_pressed? || @fps.mouse_lmb_just_pressed || key_ez
+    end
+
+    def show_room_card_down? : Bool
+      mouse_rmb = Citrine::Input::Mouse.connected? && Citrine::Input::Mouse.button_down?(1)
+      key_tab = Citrine::Input::Keyboard.connected? && Citrine::Input::Keyboard.key_down?(Citrine::Input::Keyboard::KEY_TAB)
+      Controls.show_room_card_down? || mouse_rmb || key_tab
+    end
+
     # Subclass extension hooks
     def update_room(dt : Float32) : Nil
     end
@@ -552,7 +568,7 @@ module SoloOasis
         zi += 1
       end
 
-      if @has_tc && !@state.hide_titlecard && @fps.secondary_interact_down?
+      if @has_tc && !@state.hide_titlecard && show_room_card_down?
         @tc_peek_alpha = (@tc_peek_alpha + dt * 3.4_f32).clamp(0.0_f32, 1.0_f32)
       else
         @tc_peek_alpha = (@tc_peek_alpha - dt * 3.4_f32).clamp(0.0_f32, 1.0_f32)

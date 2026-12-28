@@ -29,14 +29,23 @@ module SoloOasis
       end
     end
 
-    # Textless initial boot screen: centered SoupJam 2026 logo held on screen while `starting_room` loads in.
-    def self.draw_boot_logo(boot_tex : Texture) : Nil
+    # Textless initial boot title screen (shown ONLY when loading the game for the first time):
+    # `SOLO OASIS : UNLIMITED PLACES` title logo (`title_tex`, 1650x928 = 16:9) above the little
+    # SoupJam 2026 logo (`boot_tex`) on a warm cream canvas while `starting_room` loads in behind it.
+    def self.draw_boot_logo(boot_tex : Texture, title_tex : Texture) : Nil
       Citrine.clear_background(Color.new(255_u8, 250_u8, 238_u8, 255_u8))
+      if title_tex.valid?
+        tw = 306
+        th = 180
+        tx = (SCREEN_W - tw) // 2 - 6
+        ty = 44
+        title_tex.draw(tx, ty, width: tw, height: th)
+      end
       if boot_tex.valid?
-        bw = 364
-        bh = 260
-        bx = (SCREEN_W - bw) // 2 + 20
-        by = (SCREEN_H - bh) // 2
+        bw = 196
+        bh = 140
+        bx = (SCREEN_W - bw) // 2 + 11
+        by = 254
         boot_tex.draw(bx, by, width: bw, height: bh)
       end
       nil

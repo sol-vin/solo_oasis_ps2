@@ -48,14 +48,14 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
       if !tour_injected && line.includes?("[SOLO_OASIS] INIT")
         tour_injected = true
         spawn do
-          # Wait for PINE IPC port 28011, then send the `Select (0x0001) + Triangle (0x1000)` auto-tour chord!
+          # Wait for PINE IPC port 28011, then send the `Select + L3 + R3 (0x0007) + Triangle (0x1000)` auto-tour chord!
           30.times do
             break if pine.available?
             sleep 0.15.seconds
           end
           10.times do
             break if tour_confirmed
-            if pine.hold_buttons(0x0001_u16)
+            if pine.hold_buttons(0x0007_u16)
               pine.tap_button(0x1000_u16)
             end
             sleep 0.65.seconds
