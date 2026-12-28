@@ -456,8 +456,14 @@ module SoloOasis
     def draw_2d_extra : Nil
       if @slide_t > 0.01_f32 && @hand_tex.valid?
         eased = @slide_t * @slide_t * (3.0_f32 - 2.0_f32 * @slide_t)
-        hy = 448 - (eased * 210.0_f32).to_i32
-        @hand_tex.draw(388, hy, width: 224, height: 214)
+        if @base.room_id == 16
+          # `architect` (`lighterhand.png`, 128x225): flat cropped right/bottom forearm edge sits flush in the bottom-right corner (x + w == 640)
+          hy = 448 - (eased * 244.0_f32).to_i32
+          @hand_tex.draw(492, hy, width: 148, height: 248)
+        else
+          hy = 448 - (eased * 210.0_f32).to_i32
+          @hand_tex.draw(388, hy, width: 224, height: 214)
+        end
       end
       nil
     end

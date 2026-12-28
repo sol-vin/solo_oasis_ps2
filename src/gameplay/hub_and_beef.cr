@@ -1083,10 +1083,10 @@ module SoloOasis
     end
 
     def draw_2d_extra : Nil
-      @hand_tex.draw(399, 240, width: 140, height: 208) if @hand_tex.valid?
       if @base.fps.held_rigid_slot >= 0 && @hand_ap_tex.valid?
-        @hand_ap_tex.draw(418, 252, width: 86, height: 86)
+        @hand_ap_tex.draw(410, 262, width: 86, height: 92)
       end
+      @hand_tex.draw(399, 240, width: 140, height: 208) if @hand_tex.valid?
       nil
     end
 
