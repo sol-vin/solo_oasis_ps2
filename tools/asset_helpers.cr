@@ -317,9 +317,17 @@ module SoloOasisAssetTools
     out_cbf : String,
     point_size : Int32 = 20,
     pixel_snap : Bool = false,
+    bold : Bool = false,
+    contrast_gamma : Float64 = 0.72,
   ) : Int32
     return 0 unless File.exists?(ttf_abs)
-    font = FontImp.import_ttf(File.read(ttf_abs).to_slice, point_size: point_size, pixel_snap: pixel_snap)
+    font = FontImp.import_ttf(
+      File.read(ttf_abs).to_slice,
+      point_size: point_size,
+      pixel_snap: pixel_snap,
+      bold: bold,
+      contrast_gamma: contrast_gamma
+    )
     Dir.mkdir_p(File.dirname(out_cbf))
     File.write(out_cbf, font.to_cbf)
     font.atlas_width * font.atlas_height + 1024

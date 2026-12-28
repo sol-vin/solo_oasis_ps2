@@ -520,7 +520,7 @@ module SoloOasis
         if @pause_sel == 0 && @pbtn_sheet.valid?
           @pbtn_sheet.draw(5, 112, 146, width: 26, height: 28)
         end
-        @ui_font.draw_centered("VOLUME:", 212, 144, 17, ink)
+        @ui_font.draw_centered("VOLUME:", 212, 144, 16, ink)
         @ui_font.draw_centered("#{vol}%", 212, 165, 16, ink)
         @tex_ruler.draw(296, 132, width: 208, height: 86) if @tex_ruler.valid?
         if @tex_shand.valid?

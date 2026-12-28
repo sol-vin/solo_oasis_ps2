@@ -614,9 +614,9 @@ module SoloOasis
       end
 
       fnt = @base.room_font
-      fnt.draw_rainbow("Made in Godot, released with love on Steam~!", 320, 198, 15, t, a, align: TextAlign::Center)
-      fnt.draw_rainbow("-Wolf", 498, 228, 15, t + 0.35_f32, a, align: TextAlign::Right)
-      fnt.draw_rainbow("Team Marble Quest~!", 618, 412, 15, t + 0.70_f32, a, align: TextAlign::Right)
+      fnt.draw_rainbow("Made in Godot, released with love on Steam~!", 320, 198, 16, t, a, align: TextAlign::Center)
+      fnt.draw_rainbow("-Wolf", 498, 228, 16, t + 0.35_f32, a, align: TextAlign::Right)
+      fnt.draw_rainbow("Team Marble Quest~!", 618, 412, 16, t + 0.70_f32, a, align: TextAlign::Right)
       nil
     end
 

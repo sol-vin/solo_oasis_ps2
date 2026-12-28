@@ -31,10 +31,10 @@ class RoomScene < SoloOasis::RoomBase
     add_sprite("sp01.cbt", -0.40647_f32, -5.6758_f32, -11.7922_f32, 2.308_f32, 1.732_f32, 2, -3.14159_f32, 0.5_f32, 6.0_f32, 255)
     add_sprite("sp02.cbt", -9.12707_f32, -5.99303_f32, 0.54192_f32, 2.308_f32, 1.732_f32, 2, 1.48353_f32, 0.5_f32, 6.0_f32, 255)
     add_sprite("sp03.cbt", 11.29825_f32, -6.20353_f32, -0.75319_f32, 2.308_f32, 1.732_f32, 2, 1.48353_f32, 0.5_f32, 6.0_f32, 255)
-    add_zone(11, "ov0.cbt", "", "BEEF\n\nA HEARTY SELECTION OF ROOMS", "", "", 0.5_f32, 24, 69, 256, 145, 180, 110, 280, 220, 26, 102, 251, 113, 15, 1, true)
-    add_zone(12, "ov1.cbt", "", "CHICKEN\n\nNOURISHING SOUPS \nWITH ADDED FLAVOR", "", "", 0.5_f32, 24, 69, 256, 145, 180, 110, 280, 220, 30, 84, 244, 151, 15, 1, true)
-    add_zone(13, "ov2.cbt", "", "VEGGIE\n\nORIGINAL NOSTALIGIC FLAVOR", "", "", 0.5_f32, 24, 69, 256, 145, 180, 110, 280, 220, 36, 104, 232, 127, 15, 1, true)
-    add_zone(14, "ov3.cbt", "", "POISONOUS MUSHROOM\n\nTHE LAST SOUP YOU'LL EVER EAT!", "", "", 0.5_f32, 24, 69, 256, 145, 180, 110, 280, 220, 27, 107, 247, 127, 15, 1, true)
+    add_zone(11, "ov0.cbt", "", "BEEF\n\nA HEARTY SELECTION OF ROOMS", "", "", 0.5_f32, 20, 58, 288, 164, 180, 110, 280, 220, 34, 66, 260, 148, 18, 1, true)
+    add_zone(12, "ov0.cbt", "", "CHICKEN\n\nNOURISHING SOUPS \nWITH ADDED FLAVOR", "", "", 0.5_f32, 20, 58, 288, 164, 180, 110, 280, 220, 34, 66, 260, 148, 18, 1, true)
+    add_zone(13, "ov0.cbt", "", "VEGGIE\n\nORIGINAL NOSTALIGIC FLAVOR", "", "", 0.5_f32, 20, 58, 288, 164, 180, 110, 280, 220, 34, 66, 260, 148, 18, 1, true)
+    add_zone(14, "ov0.cbt", "", "POISONOUS MUSHROOM\n\nTHE LAST SOUP YOU'LL EVER EAT!", "", "", 0.5_f32, 20, 58, 288, 164, 180, 110, 280, 220, 34, 66, 260, 148, 18, 1, true)
     @logic = SoloOasis::StartingRoomLogic.new(self)
     start_music!
     debug_puts "[ROOM] MOUNTED R00 starting_room"

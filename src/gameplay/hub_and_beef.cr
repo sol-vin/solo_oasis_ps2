@@ -610,9 +610,13 @@ module SoloOasis
         lg = @logs[row]
         a = (lg.timer < 1.0_f32 ? (lg.timer * 255.0_f32) : 255.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
         msg = failure_message(lg.msg_idx)
-        yy = 10 + row * 19
-        fnt.draw_aligned(msg, 11, yy + 1, 15, Color.new(13_u8, 8_u8, 13_u8, a), align: TextAlign::Left)
-        fnt.draw_aligned(msg, 10, yy, 15, Color.new(255_u8, 180_u8, 0_u8, a), align: TextAlign::Left)
+        yy = 10 + row * 20
+        out_c = Color.new(13_u8, 8_u8, 13_u8, a)
+        fnt.draw_aligned(msg, 9, yy, 16, out_c, align: TextAlign::Left)
+        fnt.draw_aligned(msg, 11, yy, 16, out_c, align: TextAlign::Left)
+        fnt.draw_aligned(msg, 10, yy - 1, 16, out_c, align: TextAlign::Left)
+        fnt.draw_aligned(msg, 10, yy + 1, 16, out_c, align: TextAlign::Left)
+        fnt.draw_aligned(msg, 10, yy, 16, Color.new(255_u8, 184_u8, 12_u8, a), align: TextAlign::Left)
         row += 1
       end
       nil
@@ -1509,8 +1513,9 @@ module SoloOasis
           line = topple_line(li)
           cy = 158 + li * 28
           wobble_deg = Math.sin(t * 1.6_f32 + li.to_f32 * 0.85_f32).to_f32 * 2.5_f32
-          fnt.draw_rotated(line, 321, cy + 1, wobble_deg, 17, Color.new(0_u8, 0_u8, 0_u8, 225_u8))
-          fnt.draw_rotated(line, 320, cy, wobble_deg, 17, Color.new(255_u8, 179_u8, 0_u8, 248_u8))
+          fnt.draw_rotated(line, 321, cy + 1, wobble_deg, 18, Color.new(0_u8, 0_u8, 0_u8, 235_u8))
+          fnt.draw_rotated(line, 319, cy, wobble_deg, 18, Color.new(0_u8, 0_u8, 0_u8, 200_u8))
+          fnt.draw_rotated(line, 320, cy, wobble_deg, 18, Color.new(255_u8, 186_u8, 12_u8, 250_u8))
           li += 1
         end
       end

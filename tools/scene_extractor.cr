@@ -431,14 +431,39 @@ module SoloOasisAssetTools
     end
   end
 
-  # Appends an instanced `.tscn` or `.fbx` sub-scene into `ModelAssembler`.
+  # Appends an instanced `.tscn`, `.fbx`, or `.glb` sub-scene into `ModelAssembler`.
   def self.append_instanced_scene!(
     abs_path : String,
     instance_world : StaticArray(Float32, 16),
     assembler : ModelAssembler,
   ) : Nil
+    norm_p = abs_path.downcase.gsub('\\', '/')
+    if norm_p.ends_with?("starting_room/meshes/sofa.tscn")
+      new_sofa_glb = File.join(OUT_ROOT, "new_sofa.glb")
+      if File.exists?(new_sofa_glb)
+        append_starting_room_new_sofa!(new_sofa_glb, abs_path, instance_world, assembler)
+        return
+      end
+    end
+
     return unless File.exists?(abs_path)
-    if abs_path.downcase.ends_with?(".fbx")
+    if norm_p.ends_with?(".glb")
+      glb_mdl = MeshImp.import_glb(File.read(abs_path).to_slice, File.basename(abs_path, ".glb"))
+      mat_remap = Hash(Int32, Int32).new
+      glb_mdl.materials.each_with_index do |gm, gi|
+        tex_rel = ""
+        if !gm.texture_path.empty?
+          cand = File.exists?(gm.texture_path) ? gm.texture_path : File.join(File.dirname(abs_path), File.basename(gm.texture_path))
+          tex_rel = assembler.ensure_cbt_from_file(cand) if File.exists?(cand)
+        end
+        mat_remap[gi] = assembler.ensure_material(tex_rel, gm.diffuse_color, cull_mode: 0_u8, blend_mode: 0_u8)
+      end
+      default_mat = assembler.ensure_material("", StaticArray[215_u8, 210_u8, 200_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+      glb_mdl.meshes.each do |m|
+        midx = mat_remap[m.material_index]? || default_mat
+        assembler.add_mesh(m, midx, instance_world)
+      end
+    elsif norm_p.ends_with?(".fbx")
       fbx_mdl = FbxImp.import(File.read(abs_path).to_slice, File.basename(abs_path, ".fbx"))
       mat_remap = Hash(Int32, Int32).new
       fbx_mdl.materials.each_with_index do |fm, fi|
@@ -469,6 +494,79 @@ module SoloOasisAssetTools
             append_instanced_scene!(res_to_abs(ext.path), child_w, assembler)
           end
         end
+      end
+    end
+  end
+
+  # Replaces `starting_room/meshes/sofa.tscn` with `Z:/solo_oasis_ps2/new_sofa.glb`:
+  # - Centers local X (`[-0.98..0.0] -> [-0.49..+0.49]`) & Z (`[0.0..0.41] -> [-0.205..+0.205]`),
+  # - Rotates 180 deg around +Y so the open seat front faces `+Z` and the tall backrest sits at `-Z`
+  #   (matching `sofa.tscn` so Sofa A, Sofa A2, and Sofa A3 all face inward toward the coffee table & Veggie soup!),
+  # - Scales by `10.617` (`3.12m x 1.46m x 1.31m` after `0.3x` room scale) with `y_offset = -1.7974` so legs sit flush on `y = -7.4575`,
+  # - Applies `starting_room` red fabric & brown wood textures with 3-band normal shading (0 extra VRAM slots!).
+  private def self.append_starting_room_new_sofa!(
+    glb_path : String,
+    orig_sofa_tscn : String,
+    instance_world : StaticArray(Float32, 16),
+    assembler : ModelAssembler,
+  ) : Nil
+    glb_mdl = MeshImp.import_glb(File.read(glb_path).to_slice, "new_sofa")
+    s = 10.617_f32
+    sofa_align_m = StaticArray[
+      -s, 0.0_f32, 0.0_f32, 0.0_f32,
+      0.0_f32, s, 0.0_f32, 0.0_f32,
+      0.0_f32, 0.0_f32, -s, 0.0_f32,
+      -0.49_f32 * s, -1.7974_f32, 0.205_f32 * s, 1.0_f32,
+    ]
+    eff_world = Tscn.mul_mat4(instance_world, sofa_align_m)
+
+    tex_dir = File.expand_path("../textures", File.dirname(orig_sofa_tscn))
+    fab_png = File.join(tex_dir, "Fabric_Plain_01_Red_5.png")
+    wood_png = File.join(tex_dir, "Wood_Pattern_02_Brown_1.png")
+    fab_tex = File.exists?(fab_png) ? assembler.ensure_cbt_from_file(fab_png, dim_override: 128) : ""
+    wood_tex = File.exists?(wood_png) ? assembler.ensure_cbt_from_file(wood_png, dim_override: 128) : ""
+
+    mat_fab_top = assembler.ensure_material(fab_tex, StaticArray[248_u8, 242_u8, 242_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+    mat_fab_side = assembler.ensure_material(fab_tex, StaticArray[202_u8, 186_u8, 186_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+    mat_fab_bot = assembler.ensure_material(fab_tex, StaticArray[148_u8, 134_u8, 134_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+    mat_wood = assembler.ensure_material(wood_tex, StaticArray[206_u8, 168_u8, 138_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
+
+    glb_mdl.meshes.each do |src_m|
+      MeshImp.apply_uv_transform!(src_m, 0.06_f32, 0.06_f32, 0.0_f32, 0.0_f32)
+      m_name = glb_mdl.materials[src_m.material_index]?.try(&.name.downcase) || ""
+      if m_name.includes?("wood")
+        assembler.add_mesh(src_m, mat_wood, eff_world)
+      else
+        # Split fabric cushion/armrest/backrest triangles into top / side / bottom normal shading bands
+        top_m = Citrine::Importers::Mesh.new("#{src_m.name}_top", mat_fab_top)
+        side_m = Citrine::Importers::Mesh.new("#{src_m.name}_side", mat_fab_side)
+        bot_m = Citrine::Importers::Mesh.new("#{src_m.name}_bot", mat_fab_bot)
+
+        t_cnt = src_m.triangle_count
+        t_cnt.times do |ti|
+          i0 = src_m.indices[ti * 3].to_i
+          i1 = src_m.indices[ti * 3 + 1].to_i
+          i2 = src_m.indices[ti * 3 + 2].to_i
+          ny_avg = ((src_m.normals[i0 * 3 + 1]? || 0.0_f32) +
+                    (src_m.normals[i1 * 3 + 1]? || 0.0_f32) +
+                    (src_m.normals[i2 * 3 + 1]? || 0.0_f32)) / 3.0_f32
+          dst = ny_avg > 0.52_f32 ? top_m : (ny_avg < -0.45_f32 ? bot_m : side_m)
+          base_vi = dst.vertex_count.to_u16
+          {i0, i1, i2}.each do |vi|
+            vx = src_m.vertices[vi * 3]
+            vy = src_m.vertices[vi * 3 + 1]
+            vz = src_m.vertices[vi * 3 + 2]
+            dst.vertices << vx << vy << vz
+            dst.normals << (src_m.normals[vi * 3]? || 0.0_f32) << (src_m.normals[vi * 3 + 1]? || 1.0_f32) << (src_m.normals[vi * 3 + 2]? || 0.0_f32)
+            dst.texcoords << (src_m.texcoords[vi * 2]? || 0.0_f32) << (src_m.texcoords[vi * 2 + 1]? || 0.0_f32)
+            dst.bounds.update(vx, vy, vz)
+          end
+          dst.indices << base_vi << (base_vi + 1_u16) << (base_vi + 2_u16)
+        end
+
+        assembler.add_mesh(top_m, mat_fab_top, eff_world) if top_m.triangle_count > 0
+        assembler.add_mesh(side_m, mat_fab_side, eff_world) if side_m.triangle_count > 0
+        assembler.add_mesh(bot_m, mat_fab_bot, eff_world) if bot_m.triangle_count > 0
       end
     end
   end

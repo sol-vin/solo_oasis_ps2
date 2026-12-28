@@ -110,8 +110,15 @@ module SoloOasisAssetTools
       g_vram += inf.vram_bytes
     end
 
-    # Global UI TrueType font (`font/room2font2.ttf`, matching `main.tscn` ExtResource("9_kek77"))
-    ui_fvram = bake_font_cbf(File.join(SOUPJAM_ROOT, "font/room2font2.ttf"), File.join(GLOBAL_OUT, "ui_font.cbf"), point_size: 18, pixel_snap: true)
+    # Global UI TrueType font (`font/room2font2.ttf`, baked at 1:1 16pt anti-aliased for crisp menu/options labels)
+    ui_fvram = bake_font_cbf(
+      File.join(SOUPJAM_ROOT, "font/room2font2.ttf"),
+      File.join(GLOBAL_OUT, "ui_font.cbf"),
+      point_size: 16,
+      pixel_snap: false,
+      bold: false,
+      contrast_gamma: 0.68
+    )
     if ui_fvram > 0
       g_slots += 1
       g_vram += ui_fvram
@@ -545,6 +552,7 @@ module SoloOasisAssetTools
     click_uid_seq = 50
     ov_tex_seq = 0
     ov_sfx_seq = 0
+    ov_tex_cache = Hash(String, Tuple(String, TexCond::ConditionedInfo)).new
     click_tex_cache = Hash(String, Tuple(String, Int32, Int32)).new
 
     scene.nodes.each do |n|
@@ -644,7 +652,11 @@ module SoloOasisAssetTools
             x1, y1, w1, h1 = 180, 110, 280, 220
             x2, y2, w2, h2 = 180, 110, 280, 220
             tx, ty, tw, th = 120, 180, 400, 100
-            fsize = (slug == "starting_room") ? 15 : 16
+            fsize = case slug
+                    when "starting_room" then 18
+                    when "pineapple"     then 23
+                    else                      16
+                    end
             talign = (slug == "pineapple") ? 0 : 1
             tblack = (slug == "starting_room")
 
@@ -652,63 +664,89 @@ module SoloOasisAssetTools
               next unless cn.parent == fp || cn.parent.starts_with?("#{fp}/")
               next if cn.props["visible"]?.try(&.strip) == "false"
               if cn.type == "TextureRect"
-                t_out = sprintf("ov%d.cbt", ov_tex_seq)
+                tex_prop_key = "#{slug}:#{cn.props["texture"]?}"
+                t_out = ""
                 pad_v_num = 1
                 pad_v_den = 1
                 pad_v_top = 0
-                inf = if slug == "medieval"
-                        # Bake Death of King Arthur top title banner at crisp 512x64 resolution!
-                        if tref = extract_ref(cn.props["texture"]?)
-                          if text_r = scene.ext_resources[tref[1]]?
-                            TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 512, explicit_height: 64)
-                          end
-                        end
-                      elsif slug == "dungeon1" || slug == "dungeon2"
-                        # Losslessly center 256x67 pixel-art `textbox.png` onto a 256x128 transparent PSMT8 canvas
-                        # so zero pixel rows are dropped and the visible sign renders at exact 3.821:1 aspect ratio!
-                        if tref = extract_ref(cn.props["texture"]?)
-                          if text_r = scene.ext_resources[tref[1]]?
-                            src_p = res_to_abs(text_r.path)
-                            tw_s, th_s = TexCond.probe_image_size(src_p)
-                            if tw_s == 256 && th_s > 64 && th_s <= 128
-                              mem = IO::Memory.new(tw_s * th_s * 4)
-                              st = Process.run(
-                                "ffmpeg",
-                                ["-nostdin", "-v", "error", "-i", src_p, "-vf", "format=rgba", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
-                                input: Process::Redirect::Close, output: mem, error: Process::Redirect::Close
-                              )
-                              raise "Failed decoding #{src_p}" unless st.success? && mem.to_slice.size >= tw_s * th_s * 4
-                              canvas = Bytes.new(256 * 128 * 4, 0_u8)
-                              pad_v_top = (128 - th_s) // 2
-                              pad_v_num = 128
-                              pad_v_den = th_s
-                              canvas[pad_v_top * 256 * 4, tw_s * th_s * 4].copy_from(mem.to_slice[0, tw_s * th_s * 4])
-                              t_pad, _ = TexCond.quantize_psmt8_adaptive(canvas, 256, 128, alpha_cutout: true)
-                              File.write(File.join(out_dir, t_out), t_pad.to_cbt)
-                              TexCond::ConditionedInfo.new(tw_s, th_s, 256, 128, t_pad.vram_bytes, true)
-                            else
-                              bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: 256)
-                            end
-                          end
-                        end
-                      elsif slug == "how_to_strip_your_baby"
-                        if tref = extract_ref(cn.props["texture"]?)
-                          if text_r = scene.ext_resources[tref[1]]?
-                            TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 512, explicit_height: 512)
-                          end
-                        end
-                      else
-                        ov_mdim = (slug == "starting_room" || slug == "wraths_room" || slug == "train") ? 256 : 512
-                        bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: ov_mdim)
-                      end
-                if inf
-                  ov_tex_seq += 1
-                  res.texture_slots += 1
-                  res.vram_bytes += inf.vram_bytes
+                from_cache = false
+                ov_inf : TexCond::ConditionedInfo? = nil
+
+                if (slug == "starting_room") && (cached_ov = ov_tex_cache[tex_prop_key]?)
+                  t_out = cached_ov[0]
+                  ov_inf = cached_ov[1]
+                  from_cache = true
+                else
+                  t_out = sprintf("ov%d.cbt", ov_tex_seq)
+                  ov_inf = if slug == "medieval"
+                             # Bake Death of King Arthur top title banner at crisp 512x64 resolution!
+                             if tref = extract_ref(cn.props["texture"]?)
+                               if text_r = scene.ext_resources[tref[1]]?
+                                 TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 512, explicit_height: 64)
+                               end
+                             end
+                           elsif slug == "starting_room"
+                             # Bake index notecard at crisp 256x256 POT shared across all 4 track cards!
+                             if tref = extract_ref(cn.props["texture"]?)
+                               if text_r = scene.ext_resources[tref[1]]?
+                                 TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 256, explicit_height: 256)
+                               end
+                             end
+                           elsif slug == "dungeon1" || slug == "dungeon2"
+                             # Losslessly center 256x67 pixel-art `textbox.png` onto a 256x128 transparent PSMT8 canvas
+                             # so zero pixel rows are dropped and the visible sign renders at exact 3.821:1 aspect ratio!
+                             if tref = extract_ref(cn.props["texture"]?)
+                               if text_r = scene.ext_resources[tref[1]]?
+                                 src_p = res_to_abs(text_r.path)
+                                 tw_s, th_s = TexCond.probe_image_size(src_p)
+                                 if tw_s == 256 && th_s > 64 && th_s <= 128
+                                   mem = IO::Memory.new(tw_s * th_s * 4)
+                                   st = Process.run(
+                                     "ffmpeg",
+                                     ["-nostdin", "-v", "error", "-i", src_p, "-vf", "format=rgba", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+                                     input: Process::Redirect::Close, output: mem, error: Process::Redirect::Close
+                                   )
+                                   raise "Failed decoding #{src_p}" unless st.success? && mem.to_slice.size >= tw_s * th_s * 4
+                                   canvas = Bytes.new(256 * 128 * 4, 0_u8)
+                                   pad_v_top = (128 - th_s) // 2
+                                   pad_v_num = 128
+                                   pad_v_den = th_s
+                                   canvas[pad_v_top * 256 * 4, tw_s * th_s * 4].copy_from(mem.to_slice[0, tw_s * th_s * 4])
+                                   t_pad, _ = TexCond.quantize_psmt8_adaptive(canvas, 256, 128, alpha_cutout: true)
+                                   File.write(File.join(out_dir, t_out), t_pad.to_cbt)
+                                   TexCond::ConditionedInfo.new(tw_s, th_s, 256, 128, t_pad.vram_bytes, true)
+                                 else
+                                   bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: 256)
+                                 end
+                               end
+                             end
+                           elsif slug == "how_to_strip_your_baby"
+                             if tref = extract_ref(cn.props["texture"]?)
+                               if text_r = scene.ext_resources[tref[1]]?
+                                 TexCond.condition_to_cbt(res_to_abs(text_r.path), File.join(out_dir, t_out), explicit_width: 512, explicit_height: 512)
+                               end
+                             end
+                           else
+                             ov_mdim = (slug == "wraths_room" || slug == "train") ? 256 : 512
+                             bake_texture_ref(cn.props["texture"]?, scene, File.join(out_dir, t_out), max_dim: ov_mdim)
+                           end
+                end
+
+                if ov_inf
+                  unless from_cache
+                    ov_tex_seq += 1
+                    res.texture_slots += 1
+                    res.vram_bytes += ov_inf.vram_bytes
+                    ov_tex_cache[tex_prop_key] = {t_out, ov_inf} if slug == "starting_room"
+                  end
                   rx, ry, rw_p, rh_p = if slug == "how_to_strip_your_baby"
                                          bg1.empty? ? {14, 8, 166, 169} : {20, 186, 152, 244}
+                                       elsif slug == "starting_room"
+                                         {20, 58, 288, 164}
+                                       elsif slug == "pineapple"
+                                         {24, 38, 396, 88}
                                        else
-                                         compute_control_ps2_rect(cn, is_label: false, def_w: inf.source_width, def_h: inf.source_height)
+                                         compute_control_ps2_rect(cn, is_label: false, def_w: ov_inf.source_width, def_h: ov_inf.source_height)
                                        end
                   if pad_v_num != pad_v_den
                     full_h = (rh_p * pad_v_num + (pad_v_den // 2)) // pad_v_den
@@ -728,7 +766,12 @@ module SoloOasisAssetTools
                 # Trim only outer blank edges while preserving internal double newlines (`\n\n`) and line indentation!
                 clean_t = raw_t.gsub(/\A[\r\n]+|[\r\n]+\z/, "")
                 if !clean_t.strip.empty?
-                  rx, ry, rw_p, rh_p = compute_control_ps2_rect(cn, is_label: true)
+                  rx, ry, rw_p, rh_p = case slug
+                                       when "starting_room" then {34, 66, 260, 148}
+                                       when "pineapple"     then {44, 42, 358, 80}
+                                       when "wraths_room"   then {220, 316, 200, 68}
+                                       else                      compute_control_ps2_rect(cn, is_label: true)
+                                       end
                   tx, ty, tw, th = rx, ry, rw_p, rh_p
                   if ha = cn.props["horizontal_alignment"]?.try(&.strip.to_i?)
                     talign = ha
@@ -952,25 +995,34 @@ module SoloOasisAssetTools
   end
 
   def self.bake_special_room_assets!(slug : String, scene : Tscn::SceneDocument, out_dir : String, res : RoomBuildResult) : Nil
-    # Bake per-room TrueType `.cbf` bitmap fonts using Citrine's generic FontImporter (pixel-snapped for nearest-neighbor crispness)!
+    # Bake per-room TrueType `.cbf` bitmap fonts at exact 1:1 drawn point sizes with 16x supersampled anti-aliasing
+    # (and synthetic stem-thickening on `starting_room/font.ttf`'s hairline strokes; 1:1 pixel snap on `m6x11.ttf`).
     font_spec = case slug
-                when "starting_room" then {"rooms/starting_room/font.ttf", 18, true}
-                when "dungeon1"      then {"rooms/dungeon1/font.ttf", 16, true}
-                when "pineapple"     then {"font/room1font.ttf", 18, true}
-                when "sad_cactus"    then {"rooms/sad_cactus/font.ttf", 16, true}
-                when "topple"        then {"rooms/topple/PTSerif-Bold.ttf", 20, true}
-                when "dungeon2"      then {"rooms/dungeon2/font.ttf", 20, true}
-                when "marblewolf"    then {"rooms/marblewolf/MonoBold-backupz8jG0.ttf", 18, true}
-                when "wraths_room"   then {"rooms/wraths_room/m6x11.ttf", 18, true}
+                when "starting_room" then {"rooms/starting_room/font.ttf", 18, false, true, 0.56}
+                when "dungeon1"      then {"rooms/dungeon1/font.ttf", 16, false, false, 0.68}
+                when "pineapple"     then {"font/room1font.ttf", 23, false, false, 0.65}
+                when "sad_cactus"    then {"rooms/sad_cactus/font.ttf", 16, false, false, 0.68}
+                when "topple"        then {"rooms/topple/PTSerif-Bold.ttf", 18, false, false, 0.68}
+                when "dungeon2"      then {"rooms/dungeon2/font.ttf", 20, false, false, 0.68}
+                when "marblewolf"    then {"rooms/marblewolf/MonoBold-backupz8jG0.ttf", 16, false, false, 0.68}
+                when "wraths_room"   then {"rooms/wraths_room/m6x11.ttf", 16, true, false, 0.72}
                 else                      nil
                 end
     if fs = font_spec
       f_abs = File.join(SOUPJAM_ROOT, fs[0])
       f_abs = File.join(SOUPJAM_ROOT, "rooms", slug, "font.ttf") unless File.exists?(f_abs)
-      fvram = bake_font_cbf(f_abs, File.join(out_dir, "font.cbf"), point_size: fs[1], pixel_snap: fs[2])
+      fvram = bake_font_cbf(
+        f_abs,
+        File.join(out_dir, "font.cbf"),
+        point_size: fs[1],
+        pixel_snap: fs[2],
+        bold: fs[3],
+        contrast_gamma: fs[4]
+      )
       if fvram > 0
         res.has_font = true
-        res.font_nearest = fs[2]
+        # All 1:1 integer-positioned fonts sample exact atlas texels cleanly via nearest-neighbor!
+        res.font_nearest = true
         res.texture_slots += 1
         res.vram_bytes += fvram
       end

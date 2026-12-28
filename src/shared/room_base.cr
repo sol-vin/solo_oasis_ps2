@@ -56,6 +56,8 @@ module SoloOasis
     property has_bg1 : Bool
     property has_bg2 : Bool
     property text : String
+    property title_text : String
+    property body_text : String
     property sfx : Sound
     property rev_sfx : Sound
     property alpha : Float32
@@ -84,6 +86,8 @@ module SoloOasis
       @bg2 : Texture,
       @has_bg2 : Bool,
       @text : String,
+      @title_text : String,
+      @body_text : String,
       @sfx : Sound,
       @rev_sfx : Sound,
       @fade_speed : Float32,
@@ -283,6 +287,90 @@ module SoloOasis
       nil
     end
 
+    private def wrap_single_block(raw : String, fsz : Int32, max_w : Int32) : String
+      return "" if raw.bytesize == 0
+      limit_w = max_w > 32 ? max_w : 32
+      space_w = @has_font ? @room_font.measure(" ", fsz) : (fsz // 3)
+      space_w = 4 if space_w < 3
+
+      out = ""
+      n = raw.bytesize
+      ls = 0
+      first_out_line = true
+
+      while ls <= n
+        le = ls
+        while le < n && raw.byte_at(le) != 10_u8
+          le += 1
+        end
+
+        # Trim trailing CR/spaces on this input line
+        te = le
+        while te > ls && (raw.byte_at(te - 1) == 13_u8 || raw.byte_at(te - 1) == 32_u8)
+          te -= 1
+        end
+        ts = ls
+        while ts < te && raw.byte_at(ts) == 32_u8
+          ts += 1
+        end
+
+        if ts >= te
+          out = first_out_line ? "" : (out + "\n")
+          first_out_line = false
+        else
+          cur_line = ""
+          cur_w = 0
+          ws = ts
+          while ws < te
+            while ws < te && raw.byte_at(ws) == 32_u8
+              ws += 1
+            end
+            break if ws >= te
+            we = ws
+            while we < te && raw.byte_at(we) != 32_u8
+              we += 1
+            end
+            word = raw[ws, we - ws]
+            ww = @has_font ? @room_font.measure_slice(raw, ws, we, fsz) : (((we - ws) * fsz) // 2)
+            if cur_line.bytesize == 0
+              cur_line = word
+              cur_w = ww
+            elsif cur_w + space_w + ww <= limit_w
+              cur_line = cur_line + " " + word
+              cur_w += space_w + ww
+            else
+              out = first_out_line ? cur_line : (out + "\n" + cur_line)
+              first_out_line = false
+              cur_line = word
+              cur_w = ww
+            end
+            ws = we
+          end
+
+          if cur_line.bytesize > 0
+            out = first_out_line ? cur_line : (out + "\n" + cur_line)
+            first_out_line = false
+          end
+        end
+
+        break if le >= n
+        ls = le + 1
+      end
+      out
+    end
+
+    private def split_double_newline_index(s : String) : Int32
+      n = s.bytesize
+      i = 0
+      while i + 1 < n
+        if s.byte_at(i) == 10_u8 && s.byte_at(i + 1) == 10_u8
+          return i
+        end
+        i += 1
+      end
+      -1
+    end
+
     def add_zone(
       uid : Int32,
       bg1_rel : String = "",
@@ -303,16 +391,36 @@ module SoloOasis
       s1 = sfx_rel != "" ? Audio.load_sfx(asset_path(sfx_rel)) : Sound.new(0_u32)
       s2 = rev_sfx_rel != "" ? Audio.load_sfx(asset_path(rev_sfx_rel)) : Sound.new(0_u32)
       spd = fade_time > 0.05_f32 ? (1.0_f32 / fade_time) : 4.0_f32
+      fsz = font_size.clamp(8, 64)
+
+      has_b1 = t1.handle > 0_u32
+      wrapped_full = text != "" ? wrap_single_block(text, fsz, tw) : ""
+      ttl_part = ""
+      bdy_part = ""
+      if text_black && has_b1 && text != ""
+        sep_i = split_double_newline_index(text)
+        if sep_i > 0
+          raw_ttl = text[0, sep_i]
+          rest_i = sep_i + 2
+          while rest_i < text.bytesize && text.byte_at(rest_i) == 10_u8
+            rest_i += 1
+          end
+          raw_bdy = rest_i < text.bytesize ? text[rest_i, text.bytesize - rest_i] : ""
+          ttl_part = wrap_single_block(raw_ttl, fsz, tw - 8)
+          bdy_part = wrap_single_block(raw_bdy, fsz, tw)
+        end
+      end
+
       idx = @zones.size
       @zones << ZoneOverlay.new(
         uid,
-        t1, t1.handle > 0_u32,
+        t1, has_b1,
         t2, t2.handle > 0_u32,
-        text, s1, s2, spd,
+        wrapped_full, ttl_part, bdy_part, s1, s2, spd,
         x1, y1, w1, h1,
         x2, y2, w2, h2,
         tx, ty, tw, th,
-        font_size.clamp(8, 64),
+        fsz,
         text_align.clamp(0, 2),
         text_black
       )
@@ -571,10 +679,63 @@ module SoloOasis
       nil
     end
 
+    private def draw_black_ink_with_paper_halo(text : String, ax : Int32, ay : Int32, fsz : Int32, alpha : UInt8, align : Int32, gap : Int32) : Nil
+      halo_a = ((alpha.to_i32 * 210) // 255).clamp(0, 255).to_u8
+      halo = Color.new(238_u8, 238_u8, 234_u8, halo_a)
+      ink = Color.new(12_u8, 10_u8, 14_u8, alpha)
+      @room_font.draw_aligned(text, ax - 1, ay, fsz, halo, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax + 1, ay, fsz, halo, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax, ay - 1, fsz, halo, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax, ay + 1, fsz, halo, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax, ay, fsz, ink, align: align, extra_line_gap: gap)
+      nil
+    end
+
+    private def draw_light_text_with_outline(text : String, ax : Int32, ay : Int32, fsz : Int32, alpha : UInt8, align : Int32, gap : Int32) : Nil
+      out_a = ((alpha.to_i32 * 235) // 255).clamp(0, 255).to_u8
+      out_col = Color.new(12_u8, 8_u8, 14_u8, out_a)
+      fg_col = Color.new(255_u8, 249_u8, 232_u8, alpha)
+      @room_font.draw_aligned(text, ax - 1, ay, fsz, out_col, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax + 1, ay, fsz, out_col, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax, ay - 1, fsz, out_col, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax, ay + 1, fsz, out_col, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax + 1, ay + 1, fsz, out_col, align: align, extra_line_gap: gap)
+      @room_font.draw_aligned(text, ax, ay, fsz, fg_col, align: align, extra_line_gap: gap)
+      nil
+    end
+
     private def draw_zone_text_formatted(z : ZoneOverlay, alpha : UInt8, rainbow : Bool) : Nil
+      raw_lh = @has_font ? @room_font.scaled_line_height(z.font_size) : (z.font_size + 4)
+      max_step = (z.font_size * 3) // 2
+      eff_step = raw_lh > max_step ? max_step : (raw_lh + 2)
+      eff_gap = eff_step - raw_lh
+
+      # Dedicated index-card layout (`starting_room` notecards): center title in upper header band and body on ruled lines!
+      if z.text_black && z.has_bg1 && z.title_text != ""
+        cx = z.x1 + z.w1 // 2
+        ttl_lines = @room_font.line_count(z.title_text)
+        ttl_lines = 1 if ttl_lines < 1
+        ttl_step = z.font_size + 4
+        ttl_gap = ttl_step - raw_lh
+        ttl_y = z.y1 + (ttl_lines > 1 ? 8 : 11)
+        draw_black_ink_with_paper_halo(z.title_text, cx, ttl_y, z.font_size, alpha, TextAlign::Center, ttl_gap)
+
+        if z.body_text != ""
+          bdy_lines = @room_font.line_count(z.body_text)
+          bdy_lines = 1 if bdy_lines < 1
+          body_top = z.y1 + (ttl_lines > 1 ? 58 : 46)
+          body_bot = z.y1 + z.h1 - 10
+          avail_h = body_bot - body_top
+          bdy_h = bdy_lines * eff_step
+          bdy_y = avail_h > bdy_h ? (body_top + (avail_h - bdy_h) // 2 - 2) : body_top
+          draw_black_ink_with_paper_halo(z.body_text, cx, bdy_y, z.font_size, alpha, TextAlign::Center, eff_gap)
+        end
+        return
+      end
+
       nl_cnt = @room_font.line_count(z.text)
       nl_cnt = 1 if nl_cnt < 1
-      est_h = nl_cnt * (z.font_size + 4)
+      est_h = (nl_cnt - 1) * eff_step + raw_lh
       draw_y = z.th > est_h ? (z.ty + (z.th - est_h) // 2) : z.ty
       anchor_x = if z.text_align == TextAlign::Center
                    z.tx + z.tw // 2
@@ -588,14 +749,13 @@ module SoloOasis
         if rainbow
           @room_font.draw_rainbow(z.text, anchor_x, draw_y, z.font_size, @room_time, alpha, align: z.text_align)
         elsif z.text_black
-          @room_font.draw_aligned(z.text, anchor_x, draw_y, z.font_size, Color.new(12_u8, 10_u8, 10_u8, alpha), align: z.text_align, extra_line_gap: 3)
+          draw_black_ink_with_paper_halo(z.text, anchor_x, draw_y, z.font_size, alpha, z.text_align, eff_gap)
         else
-          @room_font.draw_aligned(z.text, anchor_x + 1, draw_y + 1, z.font_size, Color.new(0_u8, 0_u8, 0_u8, alpha), align: z.text_align, extra_line_gap: 3)
-          @room_font.draw_aligned(z.text, anchor_x, draw_y, z.font_size, Color.new(250_u8, 248_u8, 244_u8, alpha), align: z.text_align, extra_line_gap: 3)
+          draw_light_text_with_outline(z.text, anchor_x, draw_y, z.font_size, alpha, z.text_align, eff_gap)
         end
       else
         fg = z.text_black ? Color.new(12_u8, 10_u8, 10_u8, alpha) : Color.new(248_u8, 244_u8, 236_u8, alpha)
-        @room_font.draw_aligned(z.text, anchor_x, draw_y, z.font_size, fg, align: z.text_align, extra_line_gap: 3)
+        @room_font.draw_aligned(z.text, anchor_x, draw_y, z.font_size, fg, align: z.text_align, extra_line_gap: 2)
       end
       nil
     end

@@ -31,7 +31,7 @@ class RoomScene < SoloOasis::RoomBase
     add_sprite("wr_l.cbt", -2.49944_f32, -1.48117_f32, 2.8755_f32, 4.374_f32, 2.025_f32, 0, 1.5708_f32, 0.0_f32, 0.0_f32, 255)
     add_sprite("wr_c.cbt", -2.49944_f32, -1.48117_f32, -0.324_f32, 2.025_f32, 2.025_f32, 0, 1.5708_f32, 0.0_f32, 0.0_f32, 255)
     add_sprite("wr_r.cbt", -2.49944_f32, -1.48117_f32, -3.1995_f32, 3.726_f32, 2.025_f32, 0, 1.5708_f32, 0.0_f32, 0.0_f32, 255)
-    add_zone(10, "", "", "Rest In Peace\nWrath\nJune 27/2026", "", "", 1.0_f32, 180, 110, 280, 220, 180, 110, 280, 220, 272, 319, 97, 62, 16, 1, false)
+    add_zone(10, "", "", "Rest In Peace\nWrath\nJune 27/2026", "", "", 1.0_f32, 180, 110, 280, 220, 180, 110, 280, 220, 220, 316, 200, 68, 16, 1, false)
     start_music!
     debug_puts "[ROOM] MOUNTED R22 wraths_room"
   end
