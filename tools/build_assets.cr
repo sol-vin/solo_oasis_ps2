@@ -745,6 +745,8 @@ module SoloOasisAssetTools
                                          {20, 58, 288, 164}
                                        elsif slug == "pineapple"
                                          {24, 38, 396, 88}
+                                       elsif slug == "medieval"
+                                         {50, 396, 539, 24}
                                        else
                                          compute_control_ps2_rect(cn, is_label: false, def_w: ov_inf.source_width, def_h: ov_inf.source_height)
                                        end

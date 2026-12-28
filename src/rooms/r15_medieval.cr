@@ -23,7 +23,7 @@ class RoomScene < SoloOasis::RoomBase
 
   def enter
     add_sprite("sp00.cbt", 0.0_f32, -1.87106_f32, 0.0_f32, 4.638_f32, 3.198_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
-    add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 50, 24, 539, 24, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
+    add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 50, 396, 539, 24, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
     start_music!
     debug_puts "[ROOM] MOUNTED R15 medieval"
   end
