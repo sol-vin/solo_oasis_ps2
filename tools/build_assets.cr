@@ -253,6 +253,8 @@ module SoloOasisAssetTools
     scene.nodes.each do |n|
       fp = n.full_path
       next if skip_mesh_paths.includes?(fp)
+      # Skip Godot's custom-shader horizontal light-haze planes in `dungeon2` (replaced by real PS2 GS Y-based height fog!)
+      next if slug == "dungeon2" && (fp.starts_with?("Clouds/") || fp.starts_with?("Room/Clouds/"))
       if n.type == "MeshInstance3D"
         append_mesh_node!(n, scene, Tscn.identity_mat4, assembler, slug)
       elsif inst_id = n.instance_ext_id
@@ -282,9 +284,9 @@ module SoloOasisAssetTools
         assembler.add_mesh(bar, wht_mat, StaticArray[1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, px, py, pz, 1.0_f32])
       end
     elsif slug == "bathroom"
-      # Crisp transparent-background wall graffiti decal (`bathroom_decal.png`: "For a good time call 766-7474")
+      # Crisp transparent-background wall graffiti decal (`source_assets/r18_bathroom/bathroom_decal.png`: "For a good time call 766-7474")
       # placed flush on a uniform bright white wall spot on `Wall X+` (`x = +7.475m`, `y = +1.28m`, `z = +2.55m`, `0.62m x 0.62m`).
-      bdec_src = File.join(OUT_ROOT, "bathroom_decal.png")
+      bdec_src = File.join(OUT_ROOT, "source_assets/r18_bathroom/bathroom_decal.png")
       raise "Missing bathroom_decal.png at #{bdec_src}" unless File.exists?(bdec_src)
       bdec_inf = TexCond.condition_to_cbt(
         bdec_src, File.join(out_dir, "bdec.cbt"),

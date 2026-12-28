@@ -27,6 +27,8 @@ class RoomScene < SoloOasis::RoomBase
 
   def enter
     load_room_font!(true)
+    @clear_color = Color.new(255_u8, 249_u8, 228_u8, 255_u8)
+    enable_height_fog!(Color.new(255_u8, 249_u8, 228_u8, 255_u8), 1.0_f32, 11.5_f32)
     add_sprite("sp00.cbt", 0.0_f32, -9.6_f32, 0.0_f32, 1.0_f32, 2.5_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
     add_zone(10, "ov0.cbt", "", "", "", "", 0.5_f32, 171, 50, 297, 149, 180, 110, 280, 220, 120, 180, 400, 100, 16, 1, false)
     lg = SoloOasis::Dungeon2Logic.new(self)

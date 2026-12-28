@@ -132,6 +132,7 @@ module SoloOasis
     @music_armed : Bool
     @has_music : Bool
     @fog_enabled : Bool
+    @fog_height_mode : Bool
     @fog_color : Color
     @fog_start : Float32
     @fog_end : Float32
@@ -168,6 +169,7 @@ module SoloOasis
       @unfogged_sprite_idx = -1
       @rainbow_zones = false
       @fog_enabled = false
+      @fog_height_mode = false
       @fog_color = Color::Black
       @fog_start = 2.0_f32
       @fog_end = 20.0_f32
@@ -230,9 +232,19 @@ module SoloOasis
 
     def enable_fog!(color : Color, start_dist : Float32, end_dist : Float32) : Nil
       @fog_enabled = true
+      @fog_height_mode = false
       @fog_color = color
       @fog_start = start_dist
       @fog_end = end_dist
+      nil
+    end
+
+    def enable_height_fog!(color : Color, y_start : Float32, y_end : Float32) : Nil
+      @fog_enabled = true
+      @fog_height_mode = true
+      @fog_color = color
+      @fog_start = y_start
+      @fog_end = y_end
       nil
     end
 
@@ -599,7 +611,11 @@ module SoloOasis
 
     def draw_3d_world_and_sprites : Nil
       if @fog_enabled
-        GL.fog(true, @fog_color, @fog_start, @fog_end)
+        if @fog_height_mode
+          GL.height_fog(true, @fog_color, @fog_start, @fog_end)
+        else
+          GL.fog(true, @fog_color, @fog_start, @fog_end)
+        end
       end
 
       if @has_model

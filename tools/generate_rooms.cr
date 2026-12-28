@@ -173,6 +173,9 @@ module SoloOasisRoomCodegen
         case r.slug
         when "sad_cactus"
           f.puts "    @clear_color = Color.new(127_u8, 240_u8, 217_u8, 255_u8)"
+        when "dungeon2"
+          f.puts "    @clear_color = Color.new(255_u8, 249_u8, 228_u8, 255_u8)"
+          f.puts "    enable_height_fog!(Color.new(255_u8, 249_u8, 228_u8, 255_u8), 1.0_f32, 11.5_f32)"
         when "flatgrass"
           f.puts "    @clear_color = Color::White"
           f.puts "    enable_fog!(Color::White, 3.0_f32, 38.0_f32)"

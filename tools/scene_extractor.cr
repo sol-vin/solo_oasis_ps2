@@ -439,7 +439,7 @@ module SoloOasisAssetTools
   ) : Nil
     norm_p = abs_path.downcase.gsub('\\', '/')
     if norm_p.ends_with?("starting_room/meshes/sofa.tscn")
-      new_sofa_glb = File.join(OUT_ROOT, "new_sofa.glb")
+      new_sofa_glb = File.join(OUT_ROOT, "source_assets/r00_starting_room/new_sofa.glb")
       if File.exists?(new_sofa_glb)
         append_starting_room_new_sofa!(new_sofa_glb, abs_path, instance_world, assembler)
         return
@@ -498,7 +498,7 @@ module SoloOasisAssetTools
     end
   end
 
-  # Replaces `starting_room/meshes/sofa.tscn` with `Z:/solo_oasis_ps2/new_sofa.glb`:
+  # Replaces `starting_room/meshes/sofa.tscn` with `Z:/solo_oasis_ps2/source_assets/r00_starting_room/new_sofa.glb`:
   # - Centers local X (`[-0.98..0.0] -> [-0.49..+0.49]`) & Z (`[0.0..0.41] -> [-0.205..+0.205]`),
   # - Rotates 180 deg around +Y so the open seat front faces `+Z` and the tall backrest sits at `-Z`
   #   (matching `sofa.tscn` so Sofa A, Sofa A2, and Sofa A3 all face inward toward the coffee table & Veggie soup!),
@@ -680,8 +680,11 @@ module SoloOasisAssetTools
         quad_sz = {quad_sz[0] + 0.032_f32, quad_sz[1] + 0.032_f32}
       end
       fogged_room = (slug == "flatgrass" || slug == "ghost_room" || slug == "always_listening")
+      height_fog_wall = (slug == "dungeon2" && wname != "Wall Y+" && wname != "Wall Y-")
       sub_x = if slug == "flatgrass" && wname == "Wall Y-"
                 28
+              elsif height_fog_wall
+                4
               elsif fogged_room
                 ::Math.max(4, (quad_sz[0] / 10.0_f32).ceil.to_i).clamp(4, 10)
               else
@@ -689,6 +692,8 @@ module SoloOasisAssetTools
               end
       sub_y = if slug == "flatgrass" && wname == "Wall Y-"
                 28
+              elsif height_fog_wall
+                16
               elsif fogged_room
                 ::Math.max(4, (quad_sz[1] / 10.0_f32).ceil.to_i).clamp(4, 10)
               else
