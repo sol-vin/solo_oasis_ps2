@@ -30,9 +30,12 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
     loading_starts = 0
     unloaded_vram_samples = [] of Int32
     unloaded_spu_samples = [] of Int32
+    unloaded_mapped_samples = [] of Int32
     tour_injected = false
     tour_confirmed = false
+    completed_laps = 0
     completed_full_cycle = false
+    lap1_telemetry : Citrine::Debugger::PineClient::TelemetrySnapshot? = nil
     final_telemetry : Citrine::Debugger::PineClient::TelemetrySnapshot? = nil
 
     pred = ->(line : String) : Bool {
@@ -65,16 +68,24 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
         loading_starts += 1
       end
 
-      if md = line.match(/\[SOLO_OASIS\] UNLOADED VRAM_FREE=(\d+) SPU_FREE=(\d+)/)
+      if md = line.match(/\[SOLO_OASIS\] UNLOADED VRAM_FREE=(\d+) SPU_FREE=(\d+)(?: MAPPED_B=(\d+))?/)
         unloaded_vram_samples << md[1].to_i
         unloaded_spu_samples << md[2].to_i
+        if mb = md[3]?
+          unloaded_mapped_samples << mb.to_i
+        end
       end
 
       if md = line.match(/\[SOLO_OASIS\] MOUNTED ROOM=(\d+)/)
         rid = md[1].to_i
         if mounted_rooms.size == 32 && rid == 0
-          completed_full_cycle = true
-          final_telemetry = pine.read_telemetry
+          completed_laps += 1
+          if completed_laps == 1
+            lap1_telemetry = pine.read_telemetry
+          elsif completed_laps >= 2
+            completed_full_cycle = true
+            final_telemetry = pine.read_telemetry
+          end
         end
         mounted_rooms << rid
       end
@@ -87,7 +98,7 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
       batch: true,
       nogui: true,
       gdb_port: 28011,
-      timeout: 110.seconds,
+      timeout: 180.seconds,
       early_exit_predicate: pred
     ) { |_| }
 
@@ -97,14 +108,15 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
     (0..31).each do |rid|
       mounted_rooms.includes?(rid).should be_true
     end
+    completed_laps.should be >= 2
     completed_full_cycle.should be_true
 
-    # Every single room entry (initial Boot -> R00 + all 32 transitions R00..R31 -> R00) MUST go through LoadingScreen!
-    loading_starts.should be >= 33
-    unloaded_vram_samples.size.should be >= 33
-    unloaded_spu_samples.size.should be >= 33
+    # Every single room entry across 2 full 32-room laps (65+ mounts!) MUST go through LoadingScreen!
+    loading_starts.should be >= 65
+    unloaded_vram_samples.size.should be >= 65
+    unloaded_spu_samples.size.should be >= 65
 
-    # Verify zero GS VRAM block drift & zero SPU2 RAM drift across the entire 32-room tour!
+    # Verify zero GS VRAM block drift & zero SPU2 RAM drift across all 64+ room transitions!
     baseline_vram = unloaded_vram_samples[1] # After first real room (R00) unload
     final_vram = unloaded_vram_samples.last
     final_vram.should eq(baseline_vram)
@@ -113,9 +125,20 @@ describe "Solo Oasis PS2 — Full 32-Room Headless PCSX2 Hardware & Loading-Scre
     final_spu = unloaded_spu_samples.last
     final_spu.should eq(baseline_spu)
 
-    if snap = final_telemetry
+    # Verify SPRAM_HEAP_TOP (mapped_heap_bytes) stays completely bounded without upward ratcheting!
+    unless unloaded_mapped_samples.empty?
+      unloaded_mapped_samples.max.should be < 4_194_304
+    end
+
+    if (snap1 = lap1_telemetry) && (snap2 = final_telemetry)
+      snap2.canaries_valid?.should be_true
+      snap2.memory_bounds_valid?.should be_true
+      snap2.mapped_heap_bytes.should be < 4_194_304_u32
+      snap2.mapped_heap_bytes.should be <= (snap1.mapped_heap_bytes + 65_536_u32)
+    elsif snap = final_telemetry
       snap.canaries_valid?.should be_true
       snap.memory_bounds_valid?.should be_true
+      snap.mapped_heap_bytes.should be < 4_194_304_u32
     end
   end
 end

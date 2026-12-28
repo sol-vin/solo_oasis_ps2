@@ -27,7 +27,9 @@ module SoloOasis
     property look_sensitivity : Float32
     property master_volume_pct : Int32
     property hide_titlecard : Bool
-    property player_pos : Vector3
+    @player_x : Float32
+    @player_y : Float32
+    @player_z : Float32
     property room_frames : Int32
     property auto_tour : Int32
     property play_footstep : Bool
@@ -47,7 +49,9 @@ module SoloOasis
       @look_sensitivity = 2.65_f32
       @master_volume_pct = 85
       @hide_titlecard = false
-      @player_pos = Vector3.zero
+      @player_x = 0.0_f32
+      @player_y = 0.0_f32
+      @player_z = 0.0_f32
       @room_frames = 0
       @auto_tour = 0
       @play_footstep = false
@@ -55,6 +59,17 @@ module SoloOasis
       @dt = 0.016667_f32
       @stream_seconds = 0.0_f32
       @transitions = 0
+    end
+
+    def player_pos : Vector3
+      Vector3.new(@player_x, @player_y, @player_z)
+    end
+
+    def player_pos=(v : Vector3) : Vector3
+      @player_x = v.x
+      @player_y = v.y
+      @player_z = v.z
+      v
     end
 
     def mushroom_unlocked? : Bool

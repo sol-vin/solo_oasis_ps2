@@ -274,7 +274,8 @@ module SoloOasis
       @active_room = -1
       @base_vram_free = Citrine::System.vram_free_blocks
       @base_spu_free = Citrine::System.spu_free_bytes
-      puts "[SOLO_OASIS] UNLOADED VRAM_FREE=#{@base_vram_free} SPU_FREE=#{@base_spu_free}"
+      mapped_b = GC.stats.heap_size
+      puts "[SOLO_OASIS] UNLOADED VRAM_FREE=#{@base_vram_free} SPU_FREE=#{@base_spu_free} MAPPED_B=#{mapped_b}"
     end
 
     private def mount_target_overlay! : Nil
@@ -548,12 +549,13 @@ module SoloOasis
 
     private def emit_telemetry_log! : Nil
       live_b = Citrine::System.live_heap_bytes
+      mapped_b = GC.stats.heap_size
       vram_free = Citrine::System.vram_free_blocks
       spu_free = Citrine::System.spu_free_bytes
       ovl_id = Citrine::Overlay.active_id
       tr_cnt = @game.transitions
       st_ms = (@game.stream_seconds * 1000.0_f32).to_i32
-      puts "[SOAK] F=#{@frame_count} STATE=#{@state} ROOM=#{@active_room} OVL=#{ovl_id} TR=#{tr_cnt} STREAM_MS=#{st_ms} LIVE_B=#{live_b} VRAM_FREE=#{vram_free} SPU_FREE=#{spu_free}"
+      puts "[SOAK] F=#{@frame_count} STATE=#{@state} ROOM=#{@active_room} OVL=#{ovl_id} TR=#{tr_cnt} STREAM_MS=#{st_ms} LIVE_B=#{live_b} MAPPED_B=#{mapped_b} VRAM_FREE=#{vram_free} SPU_FREE=#{spu_free}"
       nil
     end
   end
