@@ -1,16 +1,19 @@
+require "libffmpeg"
 require "citrine/importers/fluorite_media"
 require "citrine/importers/font_importer"
+require "citrine/tools/model_importer"
 require "./timeline_baker"
 require "json"
 
 module SoloOasisAssetTools
-  SOUPJAM_ROOT = "Z:/soupjam-2026"
-  OUT_ROOT     = "Z:/solo_oasis_ps2"
+  SOUPJAM_ROOT = (ENV["SOUPJAM_ROOT"]? || "Z:/soupjam-2026").gsub('\\', '/')
+  OUT_ROOT     = (ENV["SOLO_OASIS_ROOT"]? || File.expand_path("..", __DIR__)).gsub('\\', '/')
 
   alias Tscn = Citrine::Importers::TscnImporter
   alias TexCond = Citrine::Importers::TextureConditioner
   alias FontImp = Citrine::Importers::FontImporter
   alias MeshImp = Citrine::Importers::MeshImporter
+  alias ModelImp = Citrine::Tools::ModelImporter
   alias FbxImp = Citrine::Importers::FbxImporter
   alias ColBake = Citrine::Importers::CollisionBaker
   alias TimeBake = SoloOasisAssetTools::TimelineBaker
@@ -242,28 +245,10 @@ module SoloOasisAssetTools
     false
   end
 
-  # Decodes any audio file into 24 kHz mono Float32 PCM samples using FFmpeg.
+  # Decodes any audio file into mono Float32 PCM samples in-process via `sol-vin/libffmpeg` (zero external CLI).
   def self.decode_audio_f32(abs_path : String, sample_rate : Int32 = 24_000) : Array(Float32)
     return [] of Float32 unless File.exists?(abs_path)
-    out_mem = IO::Memory.new
-    args = [
-      "-nostdin", "-v", "error",
-      "-i", abs_path,
-      "-vn",
-      "-ac", "1",
-      "-ar", sample_rate.to_s,
-      "-f", "f32le",
-      "pipe:1",
-    ]
-    status = Process.run("ffmpeg", args, input: Process::Redirect::Close, output: out_mem, error: Process::Redirect::Close)
-    return [] of Float32 unless status.success?
-    slice = out_mem.to_slice
-    cnt = slice.size // 4
-    samples = Array(Float32).new(cnt)
-    cnt.times do |i|
-      samples << IO::ByteFormat::LittleEndian.decode(Float32, slice[i * 4, 4])
-    end
-    samples
+    FFmpeg::Audio.decode_f32(abs_path, sample_rate: sample_rate, channels: 1)
   end
 
   # Encodes Float32 mono PCM samples directly into a 24 kHz `.cas` stream file on disk.
@@ -311,7 +296,7 @@ module SoloOasisAssetTools
     write_f32_to_cas(mixed, out_path, sample_rate, loop_audio: true)
   end
 
-  # Rasterizes a TrueType `.ttf` font into a self-contained `CBF1` `.cbf` asset, returning GS VRAM bytes.
+  # Rasterizes a font file (`.ttf`, `.otf`, `.woff`, `.fnt`, `.bdf`) into a trimmed `CBF2` `.cbf` asset, returning GS VRAM bytes.
   def self.bake_font_cbf(
     ttf_abs : String,
     out_cbf : String,
@@ -321,16 +306,20 @@ module SoloOasisAssetTools
     contrast_gamma : Float64 = 0.72,
   ) : Int32
     return 0 unless File.exists?(ttf_abs)
-    font = FontImp.import_ttf(
-      File.read(ttf_abs).to_slice,
+    font = FontImp.import_font_file(
+      ttf_abs,
       point_size: point_size,
+      unicode: true,
+      presets: [:ascii, :punctuation],
       pixel_snap: pixel_snap,
       bold: bold,
-      contrast_gamma: contrast_gamma
+      contrast_gamma: contrast_gamma,
+      max_page_dim: 256,
+      max_pages: 1
     )
     Dir.mkdir_p(File.dirname(out_cbf))
     File.write(out_cbf, font.to_cbf)
-    font.atlas_width * font.atlas_height + 1024
+    font.vram_bytes
   end
 
   # Decodes audio with linear gain adjustment and encodes to `.vag`, returning `{spu_bytes, duration_sec}`.
@@ -434,17 +423,21 @@ module SoloOasisAssetTools
         break if idx >= cols * rows
         cx = (idx % cols) * cw
         cy = (idx // cols) * ch
-        vf = "format=rgba,crop=#{canvas_w}:#{canvas_h}:#{ux0}:#{uy0},scale=#{cw}:#{ch}:flags=lanczos"
-        out_rgba = IO::Memory.new(cw * ch * 4)
-        st = Process.run(
-          "ffmpeg",
-          ["-nostdin", "-v", "error", "-i", fp, "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
-          input: Process::Redirect::Close, output: out_rgba, error: Process::Redirect::Close
-        )
-        raw = out_rgba.to_slice
-        if st.success? && raw.size >= cw * ch * 4
-          ch.times do |ry|
-            sheet_rgba[((cy + ry) * sw + cx) * 4, cw * 4].copy_from(raw[ry * cw * 4, cw * 4])
+        if tup = FFmpeg::Image.decode_rgba(
+             fp,
+             target_w: cw,
+             target_h: ch,
+             scale: FFmpeg::ScaleAlgo::Lanczos,
+             crop_x: ux0,
+             crop_y: uy0,
+             crop_w: canvas_w,
+             crop_h: canvas_h
+           )
+          raw, _, _ = tup
+          if raw.size >= cw * ch * 4
+            ch.times do |ry|
+              sheet_rgba[((cy + ry) * sw + cx) * 4, cw * 4].copy_from(raw[ry * cw * 4, cw * 4])
+            end
           end
         end
       end
@@ -463,19 +456,13 @@ module SoloOasisAssetTools
         break if idx >= cols * rows
         cx = (idx % cols) * cw
         cy = (idx // cols) * ch
-        # Pad horizontally centered and bottom-aligned (`oh-ih`) onto `max_w x max_h` before scaling to cell
-        sc_flag = alpha_cutout ? "lanczos" : "bilinear"
-        vf = "format=rgba,pad=#{max_w}:#{max_h}:(ow-iw)/2:(oh-ih):color=0x00000000,scale=#{cw}:#{ch}:flags=#{sc_flag}"
-        out_rgba = IO::Memory.new(cw * ch * 4)
-        st = Process.run(
-          "ffmpeg",
-          ["-nostdin", "-v", "error", "-i", fp, "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
-          input: Process::Redirect::Close, output: out_rgba, error: Process::Redirect::Close
-        )
-        raw = out_rgba.to_slice
-        if st.success? && raw.size >= cw * ch * 4
-          ch.times do |ry|
-            sheet_rgba[((cy + ry) * sw + cx) * 4, cw * 4].copy_from(raw[ry * cw * 4, cw * 4])
+        # Pad horizontally centered (`0.5`) and bottom-aligned (`1.0`) onto `max_w x max_h` before scaling to cell
+        sc_algo = alpha_cutout ? FFmpeg::ScaleAlgo::Lanczos : FFmpeg::ScaleAlgo::Bilinear
+        if raw = FFmpeg::Image.pad_canvas_and_scale_rgba(fp, max_w, max_h, cw, ch, scale: sc_algo, align_x: 0.5, align_y: 1.0)
+          if raw.size >= cw * ch * 4
+            ch.times do |ry|
+              sheet_rgba[((cy + ry) * sw + cx) * 4, cw * 4].copy_from(raw[ry * cw * 4, cw * 4])
+            end
           end
         end
       end
@@ -511,17 +498,21 @@ module SoloOasisAssetTools
       break if idx >= cols * rows
       cx = (idx % cols) * cw
       cy = (idx // cols) * ch
-      vf = "format=rgba,crop=#{frame_w}:#{frame_h}:#{fx}:0,scale=#{cw}:#{ch}:flags=neighbor"
-      out_rgba = IO::Memory.new(cw * ch * 4)
-      st = Process.run(
-        "ffmpeg",
-        ["-nostdin", "-v", "error", "-i", src_abs, "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
-        input: Process::Redirect::Close, output: out_rgba, error: Process::Redirect::Close
-      )
-      raw = out_rgba.to_slice
-      if st.success? && raw.size >= cw * ch * 4
-        ch.times do |ry|
-          norm_rgba[((cy + ry) * sw + cx) * 4, cw * 4].copy_from(raw[ry * cw * 4, cw * 4])
+      if tup = FFmpeg::Image.decode_rgba(
+           src_abs,
+           target_w: cw,
+           target_h: ch,
+           scale: FFmpeg::ScaleAlgo::Point,
+           crop_x: fx,
+           crop_y: 0,
+           crop_w: frame_w,
+           crop_h: frame_h
+         )
+        raw, _, _ = tup
+        if raw.size >= cw * ch * 4
+          ch.times do |ry|
+            norm_rgba[((cy + ry) * sw + cx) * 4, cw * 4].copy_from(raw[ry * cw * 4, cw * 4])
+          end
         end
       end
     end
@@ -724,13 +715,54 @@ module SoloOasisAssetTools
       end
     end
 
+    def ensure_cbt_from_embedded_bytes(
+      img_bytes : Bytes,
+      cache_tag : String,
+      alpha_cutout : Bool = false,
+      nearest_scale : Bool = false,
+      dim_override : Int32? = nil,
+    ) : String
+      return "" if img_bytes.empty?
+      eff_dim = dim_override || @max_tex_dim
+      key = "embed:#{cache_tag}:#{img_bytes.size}:#{alpha_cutout}:#{nearest_scale}:#{eff_dim}"
+      if cached = @tex_cache[key]?
+        return cached[0]
+      end
+      tup = FFmpeg::Image.decode_memory_rgba(img_bytes, scale: FFmpeg::ScaleAlgo::Point)
+      return "" unless tup
+      raw_rgba, sw, sh = tup
+      tw = TexCond.nearest_pot(::Math.min(sw, eff_dim), 16, eff_dim)
+      th = TexCond.nearest_pot(::Math.min(sh, eff_dim), 16, eff_dim)
+      use_near = nearest_scale || (sw <= 256 && sh <= 256)
+      scaled = if tw == sw && th == sh
+                 raw_rgba
+               else
+                 FFmpeg::Image.scale_rgba(raw_rgba, sw, sh, tw, th, use_near ? FFmpeg::ScaleAlgo::Point : FFmpeg::ScaleAlgo::Lanczos) || raw_rgba
+               end
+      short_name = sprintf("m%02d.cbt", @tex_counter)
+      @tex_counter += 1
+      out_p = File.join(@out_dir, short_name)
+      tex, _ = TexCond.quantize_psmt8_adaptive(scaled, tw, th, alpha_cutout: alpha_cutout)
+      Dir.mkdir_p(File.dirname(out_p))
+      File.write(out_p, tex.to_cbt)
+      @total_vram_bytes += tex.vram_bytes
+      @tex_cache[key] = {short_name, tex.vram_bytes}
+      short_name
+    end
+
     def ensure_material(
       tex_rel : String,
       color : StaticArray(UInt8, 4) = StaticArray[255_u8, 255_u8, 255_u8, 255_u8],
       cull_mode : UInt8 = 0_u8,
       blend_mode : UInt8 = 0_u8,
+      nearest_filter : Bool = false,
+      clamp_u : Bool = false,
+      clamp_v : Bool = false,
+      alpha_mask : Bool = false,
+      alpha_cutoff : UInt8 = 16_u8,
+      unlit : Bool = false,
     ) : Int32
-      mkey = "#{tex_rel}|#{color[0]},#{color[1]},#{color[2]},#{color[3]}|#{cull_mode}|#{blend_mode}"
+      mkey = "#{tex_rel}|#{color[0]},#{color[1]},#{color[2]},#{color[3]}|#{cull_mode}|#{blend_mode}|#{nearest_filter}|#{clamp_u}|#{clamp_v}|#{alpha_mask}|#{alpha_cutoff}|#{unlit}"
       if idx = @mat_lookup[mkey]?
         return idx
       end
@@ -740,7 +772,13 @@ module SoloOasisAssetTools
         texture_path: tex_rel,
         diffuse_color: color,
         cull_mode: cull_mode,
-        blend_mode: blend_mode
+        blend_mode: blend_mode,
+        nearest_filter: nearest_filter,
+        clamp_u: clamp_u,
+        clamp_v: clamp_v,
+        alpha_mask: alpha_mask,
+        alpha_cutoff: alpha_cutoff,
+        unlit: unlit
       )
       @mat_lookup[mkey] = idx
       idx

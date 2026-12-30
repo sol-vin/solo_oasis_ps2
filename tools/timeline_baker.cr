@@ -1,3 +1,4 @@
+require "libffmpeg"
 require "citrine/importers/fluorite_media"
 
 module SoloOasisAssetTools
@@ -286,32 +287,7 @@ module SoloOasisAssetTools
 
     def self.decode_clip_f32(path : String, sample_rate : Int32) : Array(Float32)
       return [] of Float32 unless File.exists?(path)
-
-      if path.downcase.ends_with?(".wav") && Process.find_executable("ffmpeg").nil?
-        snd = SoundImporter.import_wav(File.read(path).to_slice)
-        raw_f32 = AudioDsp.pcm_i16_to_f32(snd.pcm_samples)
-        return resample_f32(raw_f32, snd.sample_rate, sample_rate)
-      end
-
-      out_io = IO::Memory.new
-      args = [
-        "-nostdin", "-v", "error",
-        "-i", path,
-        "-vn", "-ac", "1",
-        "-ar", sample_rate.to_s,
-        "-f", "f32le",
-        "pipe:1",
-      ]
-      status = Process.run("ffmpeg", args, input: Process::Redirect::Close, output: out_io, error: Process::Redirect::Close)
-      return [] of Float32 unless status.success?
-
-      bytes = out_io.to_slice
-      count = bytes.size // 4
-      samples = Array(Float32).new(count)
-      count.times do |i|
-        samples << IO::ByteFormat::LittleEndian.decode(Float32, bytes[i * 4, 4])
-      end
-      samples
+      FFmpeg::Audio.decode_f32(path, sample_rate: sample_rate, channels: 1)
     end
 
     private def self.resample_f32(samples : Array(Float32), from_sr : Int32, to_sr : Int32) : Array(Float32)

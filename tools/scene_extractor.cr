@@ -447,19 +447,43 @@ module SoloOasisAssetTools
     end
 
     return unless File.exists?(abs_path)
-    if norm_p.ends_with?(".glb")
-      glb_mdl = MeshImp.import_glb(File.read(abs_path).to_slice, File.basename(abs_path, ".glb"))
+    if norm_p.ends_with?(".glb") || norm_p.ends_with?(".gltf") || norm_p.ends_with?(".dae") || norm_p.ends_with?(".stl")
+      mdl = ModelImp.load_source_model(abs_path)
       mat_remap = Hash(Int32, Int32).new
-      glb_mdl.materials.each_with_index do |gm, gi|
+      mdl.materials.each_with_index do |gm, gi|
         tex_rel = ""
-        if !gm.texture_path.empty?
-          cand = File.exists?(gm.texture_path) ? gm.texture_path : File.join(File.dirname(abs_path), File.basename(gm.texture_path))
-          tex_rel = assembler.ensure_cbt_from_file(cand) if File.exists?(cand)
+        if emb = gm.embedded_image_bytes
+          tex_rel = assembler.ensure_cbt_from_embedded_bytes(
+            emb,
+            "#{File.basename(abs_path)}_mat#{gi}",
+            alpha_cutout: gm.alpha_mask || gm.blend_mode != 0_u8,
+            nearest_scale: gm.nearest_filter
+          )
+        elsif !gm.texture_path.empty?
+          if resolved_tex = ModelImp.resolve_material_texture(gm.texture_path, abs_path)
+            tex_rel = assembler.ensure_cbt_from_file(resolved_tex, alpha_cutout: gm.alpha_mask || gm.blend_mode != 0_u8)
+          end
         end
-        mat_remap[gi] = assembler.ensure_material(tex_rel, gm.diffuse_color, cull_mode: 0_u8, blend_mode: 0_u8)
+        mat_remap[gi] = assembler.ensure_material(
+          tex_rel,
+          gm.diffuse_color,
+          cull_mode: 0_u8,
+          blend_mode: gm.blend_mode,
+          nearest_filter: gm.nearest_filter,
+          clamp_u: gm.clamp_u,
+          clamp_v: gm.clamp_v,
+          alpha_mask: gm.alpha_mask,
+          alpha_cutoff: gm.alpha_cutoff,
+          unlit: gm.unlit
+        )
       end
       default_mat = assembler.ensure_material("", StaticArray[215_u8, 210_u8, 200_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
-      glb_mdl.meshes.each do |m|
+      mdl.meshes.each do |m|
+        if gm = mdl.materials[m.material_index]?
+          if gm.uv_scale[0] != 1.0_f32 || gm.uv_scale[1] != 1.0_f32 || gm.uv_offset[0] != 0.0_f32 || gm.uv_offset[1] != 0.0_f32
+            MeshImp.apply_uv_transform!(m, gm.uv_scale[0], gm.uv_scale[1], gm.uv_offset[0], gm.uv_offset[1])
+          end
+        end
         midx = mat_remap[m.material_index]? || default_mat
         assembler.add_mesh(m, midx, instance_world)
       end
@@ -468,13 +492,26 @@ module SoloOasisAssetTools
       mat_remap = Hash(Int32, Int32).new
       fbx_mdl.materials.each_with_index do |fm, fi|
         tex_rel = ""
-        if !fm.texture_path.empty?
+        if emb = fm.embedded_image_bytes
+          tex_rel = assembler.ensure_cbt_from_embedded_bytes(emb, "#{File.basename(abs_path)}_fbx#{fi}")
+        elsif !fm.texture_path.empty?
           cand = File.exists?(fm.texture_path) ? fm.texture_path : File.join(File.dirname(abs_path), File.basename(fm.texture_path))
           if File.exists?(cand)
             tex_rel = assembler.ensure_cbt_from_file(cand)
           end
         end
-        mat_remap[fi] = assembler.ensure_material(tex_rel, fm.diffuse_color, cull_mode: 0_u8, blend_mode: 0_u8)
+        mat_remap[fi] = assembler.ensure_material(
+          tex_rel,
+          fm.diffuse_color,
+          cull_mode: 0_u8,
+          blend_mode: fm.blend_mode,
+          nearest_filter: fm.nearest_filter,
+          clamp_u: fm.clamp_u,
+          clamp_v: fm.clamp_v,
+          alpha_mask: fm.alpha_mask,
+          alpha_cutoff: fm.alpha_cutoff,
+          unlit: fm.unlit
+        )
       end
       default_mat = assembler.ensure_material("", StaticArray[215_u8, 210_u8, 200_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
       is_r00_fbx = abs_path.downcase.gsub('\\', '/').includes?("starting_room/")

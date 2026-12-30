@@ -48,3 +48,11 @@ cd solo_oasis_ps2
 ```
 
 Once built, open `solo_oasis_ps2.iso` in PCSX2 or run `citrine run solo_oasis_ps2.iso` to launch it directly.
+
+## Editing & Building in Citrine Web Studio (100% In-Browser)
+
+You can also open, edit, inspect all 32 rooms & PS2 assets, and master a bootable `solo_oasis_ps2.iso` directly in your browser without installing any tools:
+
+1. Open [**Citrine Web Studio**](https://sol-vin.github.io/citrine/studio/) (or run `citrine editor`).
+2. Switch to the **Load** tab, click **Pull from GitHub**, enter `sol-vin/solo_oasis_ps2`, and click **Pull Repo**.
+3. Click **Build .ISO** to compile `BOOT.ELF`, all 32 `COV1` dynamic room overlays, and the contiguous DVD-ROM `.ISO` client-side in WebAssembly.

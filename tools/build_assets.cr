@@ -32,11 +32,18 @@ module SoloOasisAssetTools
     b : UInt8 = 255_u8,
   ) : TexCond::ConditionedInfo
     Dir.mkdir_p(File.dirname(dst_abs))
-    bmp_font = FontImp.import_ttf(File.read(font_abs).to_slice, point_size: point_size, pixel_snap: true)
+    bmp_font = FontImp.import_font_file(
+      font_abs,
+      point_size: point_size,
+      unicode: true,
+      presets: [:ascii, :punctuation],
+      pixel_snap: true,
+      max_page_dim: 256,
+      max_pages: 1
+    )
     rgba = Bytes.new(width * height * 4, 0_u8)
     aw = bmp_font.atlas_width
     ah = bmp_font.atlas_height
-    apx = bmp_font.atlas_pixels
     space_adv = bmp_font[' ']?.try(&.x_advance) || (point_size // 2)
 
     lines.each_with_index do |raw_line, li|
@@ -57,8 +64,10 @@ module SoloOasisAssetTools
       line.each_char do |ch|
         if g = bmp_font[ch]?
           if g.width > 0 && g.height > 0
-            ax0 = (g.u0 * aw.to_f32).round.to_i.clamp(0, aw - 1)
-            ay0 = (g.v0 * ah.to_f32).round.to_i.clamp(0, ah - 1)
+            pg_idx = g.page.clamp(0, bmp_font.pages.size - 1)
+            apx = bmp_font.pages[pg_idx]
+            ax0 = g.sx >= 0 ? g.sx : (g.u0 * aw.to_f32).round.to_i.clamp(0, aw - 1)
+            ay0 = g.sy >= 0 ? g.sy : (g.v0 * ah.to_f32).round.to_i.clamp(0, ah - 1)
             g.height.times do |gy|
               dy = base_y + g.y_offset + gy
               next if dy < 0 || dy >= height
@@ -768,18 +777,14 @@ module SoloOasisAssetTools
                                  src_p = res_to_abs(text_r.path)
                                  tw_s, th_s = TexCond.probe_image_size(src_p)
                                  if tw_s == 256 && th_s > 64 && th_s <= 128
-                                   mem = IO::Memory.new(tw_s * th_s * 4)
-                                   st = Process.run(
-                                     "ffmpeg",
-                                     ["-nostdin", "-v", "error", "-i", src_p, "-vf", "format=rgba", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
-                                     input: Process::Redirect::Close, output: mem, error: Process::Redirect::Close
-                                   )
-                                   raise "Failed decoding #{src_p}" unless st.success? && mem.to_slice.size >= tw_s * th_s * 4
+                                   tup = FFmpeg::Image.decode_rgba(src_p, scale: FFmpeg::ScaleAlgo::Point)
+                                   raise "Failed decoding #{src_p}" unless tup && tup[0].size >= tw_s * th_s * 4
+                                   raw_tb = tup[0]
                                    canvas = Bytes.new(256 * 128 * 4, 0_u8)
                                    pad_v_top = (128 - th_s) // 2
                                    pad_v_num = 128
                                    pad_v_den = th_s
-                                   canvas[pad_v_top * 256 * 4, tw_s * th_s * 4].copy_from(mem.to_slice[0, tw_s * th_s * 4])
+                                   canvas[pad_v_top * 256 * 4, tw_s * th_s * 4].copy_from(raw_tb[0, tw_s * th_s * 4])
                                    t_pad, _ = TexCond.quantize_psmt8_adaptive(canvas, 256, 128, alpha_cutout: true)
                                    File.write(File.join(out_dir, t_out), t_pad.to_cbt)
                                    TexCond::ConditionedInfo.new(tw_s, th_s, 256, 128, t_pad.vram_bytes, true)
@@ -1116,14 +1121,9 @@ module SoloOasisAssetTools
 
       src_w, src_h = TexCond.probe_image_size(bg_png)
       decode_rgba_native = ->(png_p : String) : Bytes {
-        mem = IO::Memory.new(src_w * src_h * 4)
-        st = Process.run(
-          "ffmpeg",
-          ["-nostdin", "-v", "error", "-i", png_p, "-vf", "format=rgba,scale=#{src_w}:#{src_h}:flags=neighbor", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
-          input: Process::Redirect::Close, output: mem, error: Process::Redirect::Close
-        )
-        raise "Failed decoding #{png_p}" unless st.success? && mem.to_slice.size >= src_w * src_h * 4
-        mem.to_slice[0, src_w * src_h * 4].dup
+        tup = FFmpeg::Image.decode_rgba(png_p, target_w: src_w, target_h: src_h, scale: FFmpeg::ScaleAlgo::Point)
+        raise "Failed decoding #{png_p}" unless tup && tup[0].size >= src_w * src_h * 4
+        tup[0][0, src_w * src_h * 4].dup
       }
 
       comp_rgba = decode_rgba_native.call(bg_png)

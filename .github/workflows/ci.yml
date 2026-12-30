@@ -47,28 +47,28 @@ jobs:
             GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "https://github.com/${CITRINE_REPO}.git" citrine
           fi
 
-      - name: Install System Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
           crystal: latest
 
-      - name: Cache Citrine Shards
+      - name: Cache Citrine Shards & Prebuilt libffmpeg
         uses: actions/cache@v4
         with:
           path: citrine/lib
-          key: ${{ runner.os }}-citrine-shards-${{ hashFiles('citrine/shard.yml', 'citrine/shard.lock') }}
+          key: ${{ runner.os }}-citrine-shards-libffmpeg-${{ hashFiles('citrine/shard.yml', 'citrine/shard.lock') }}
           restore-keys: |
-            ${{ runner.os }}-citrine-shards-
+            ${{ runner.os }}-citrine-shards-libffmpeg-
 
       - name: Build Citrine PS2 Compiler & ISO Builder
         working-directory: citrine
         run: |
           shards install --ignore-crystal-version
+          if [ -f lib/libffmpeg/scripts/postinstall.cr ]; then
+            crystal run lib/libffmpeg/scripts/postinstall.cr
+          elif [ -f scripts/build_ffmpeg_static.sh ]; then
+            bash scripts/build_ffmpeg_static.sh linux-x86_64
+          fi
           mkdir -p bin
           crystal build src/citrine.cr -o bin/citrine --release --no-debug
 
@@ -149,6 +149,9 @@ jobs:
         working-directory: citrine
         run: |
           shards install --ignore-crystal-version
+          if [ -f lib/libffmpeg/scripts/postinstall.cr ]; then
+            crystal run lib/libffmpeg/scripts/postinstall.cr
+          fi
           mkdir -p bin
           crystal build src/citrine.cr -o bin/citrine --release --no-debug
 
