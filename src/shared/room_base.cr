@@ -179,6 +179,7 @@ module SoloOasis
       @tc_peek_alpha = 0.0_f32
 
       GL.force_nearest_filter(true)
+      GL.lighting(false)
 
       vol_pct = @state.master_volume_pct.clamp(0, 100)
       Audio.reset_buses

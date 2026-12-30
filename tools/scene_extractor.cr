@@ -474,7 +474,7 @@ module SoloOasisAssetTools
           clamp_v: gm.clamp_v,
           alpha_mask: gm.alpha_mask,
           alpha_cutoff: gm.alpha_cutoff,
-          unlit: gm.unlit
+          unlit: true
         )
       end
       default_mat = assembler.ensure_material("", StaticArray[215_u8, 210_u8, 200_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)
@@ -510,7 +510,7 @@ module SoloOasisAssetTools
           clamp_v: fm.clamp_v,
           alpha_mask: fm.alpha_mask,
           alpha_cutoff: fm.alpha_cutoff,
-          unlit: fm.unlit
+          unlit: true
         )
       end
       default_mat = assembler.ensure_material("", StaticArray[215_u8, 210_u8, 200_u8, 255_u8], cull_mode: 0_u8, blend_mode: 0_u8)

@@ -1509,7 +1509,7 @@ module SoloOasisAssetTools
       end
 
       p_mdl = Citrine::Importers::Model.new("pawn")
-      p_mdl.materials << Citrine::Importers::Material.new("pawn_mat", "", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
+      p_mdl.materials << Citrine::Importers::Material.new("pawn_mat", "", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8, unlit: true)
       p_mdl.meshes << pawn_mesh
       p_mdl.recalculate_bounds
       File.write(File.join(out_dir, "pawn.cbm"), p_mdl.to_cbm)
@@ -1518,7 +1518,7 @@ module SoloOasisAssetTools
       pc_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/topple/textures/peice.png"), File.join(out_dir, "piece.cbt"), max_dim: 256)
       res.texture_slots += 1; res.vram_bytes += pc_inf.vram_bytes
       pc_mdl = Citrine::Importers::Model.new("piece")
-      pc_mdl.materials << Citrine::Importers::Material.new("piece_mat", "piece.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
+      pc_mdl.materials << Citrine::Importers::Material.new("piece_mat", "piece.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8, unlit: true)
       pc_mdl.meshes << MeshImp.create_box(1.30_f32, 0.221_f32, 1.30_f32, 0, inward: false, subdiv: 1)
       pc_mdl.recalculate_bounds
       File.write(File.join(out_dir, "piece.cbm"), pc_mdl.to_cbm)
@@ -1529,8 +1529,8 @@ module SoloOasisAssetTools
       res.texture_slots += 2; res.vram_bytes += bd_top_inf.vram_bytes + bd_bot_inf.vram_bytes
 
       bd_mdl = Citrine::Importers::Model.new("board")
-      bd_mdl.materials << Citrine::Importers::Material.new("bd_top_mat", "bd_top.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
-      bd_mdl.materials << Citrine::Importers::Material.new("bd_bot_mat", "bd_bot.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
+      bd_mdl.materials << Citrine::Importers::Material.new("bd_top_mat", "bd_top.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8, unlit: true)
+      bd_mdl.materials << Citrine::Importers::Material.new("bd_bot_mat", "bd_bot.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8, unlit: true)
       top_box = MeshImp.create_box(3.75_f32, 0.075_f32, 3.75_f32, 0, inward: false, subdiv: 2)
       bot_quad = MeshImp.create_subdivided_quad(3.75_f32, 3.75_f32, 2, 2, 1)
       # Rotate `bot_quad` to face `-Y` at `y = -0.042_f32` (underside painting of chessboard!)
@@ -1702,7 +1702,7 @@ module SoloOasisAssetTools
       cap_inf = TexCond.condition_to_cbt(File.join(SOUPJAM_ROOT, "rooms/marblewolf/Small Capsule - Search Image - Copy.png"), File.join(out_dir, "capsule.cbt"), max_dim: 512)
       res.texture_slots += 2; res.vram_bytes += b_inf.vram_bytes + cap_inf.vram_bytes
       b_mdl = Citrine::Importers::Model.new("ball")
-      b_mdl.materials << Citrine::Importers::Material.new("ball_mat", "ball.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8)
+      b_mdl.materials << Citrine::Importers::Material.new("ball_mat", "ball.cbt", StaticArray[255_u8, 255_u8, 255_u8, 255_u8], 0_u8, 0_u8, unlit: true)
       b_mdl.meshes << MeshImp.create_uv_sphere(0.50_f32, 10, 14, 0)
       b_mdl.recalculate_bounds
       File.write(File.join(out_dir, "ball.cbm"), b_mdl.to_cbm)

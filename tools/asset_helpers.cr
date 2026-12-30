@@ -760,7 +760,7 @@ module SoloOasisAssetTools
       clamp_v : Bool = false,
       alpha_mask : Bool = false,
       alpha_cutoff : UInt8 = 16_u8,
-      unlit : Bool = false,
+      unlit : Bool = true,
     ) : Int32
       mkey = "#{tex_rel}|#{color[0]},#{color[1]},#{color[2]},#{color[3]}|#{cull_mode}|#{blend_mode}|#{nearest_filter}|#{clamp_u}|#{clamp_v}|#{alpha_mask}|#{alpha_cutoff}|#{unlit}"
       if idx = @mat_lookup[mkey]?
