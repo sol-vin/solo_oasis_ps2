@@ -438,6 +438,9 @@ module SoloOasis
       @vo_playing_rem -= dt if @vo_playing_rem > 0.0_f32
 
       in_zone = @base.world.trigger_active?(10)
+      if @base.world.trigger_exited?(10)
+        @wait_rem = @repeat_delay
+      end
       if @base.world.trigger_entered?(10)
         trigger_random_vo! if @vo_playing_rem <= 0.0_f32
       elsif in_zone && @vo_playing_rem <= 0.0_f32

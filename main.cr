@@ -74,6 +74,7 @@ module SoloOasis
     @paused : Bool
     @pause_page : Int32
     @pause_sel : Int32
+    @pause_entry_vol_pct : Int32
     @nav : Citrine::UI::Nav
 
     # Per-Room Hardware Frame-Time, FPS, GS GIF QWC, & Memory Profiler Accumulators
@@ -130,6 +131,7 @@ module SoloOasis
       @paused = false
       @pause_page = PAUSE_MAIN
       @pause_sel = 0
+      @pause_entry_vol_pct = @game.master_volume_pct
       @nav = Citrine::UI::Nav.new
 
       @base_vram_free = Citrine::System.vram_free_blocks
@@ -267,6 +269,7 @@ module SoloOasis
     end
 
     private def unload_current_overlay! : Nil
+      Citrine.stop_all_sounds
       Citrine.stop_stream
       if Citrine::Overlay.loaded?
         Citrine::Overlay.unload
@@ -375,8 +378,17 @@ module SoloOasis
       @pause_sel = 0
       @nav.reset!
       if @paused
+        @pause_entry_vol_pct = @game.master_volume_pct.clamp(0, 100)
         Citrine.pause_stream
+        Citrine.pause_sounds
       else
+        cur_v = @game.master_volume_pct.clamp(0, 100)
+        if cur_v != @pause_entry_vol_pct
+          scale_256 = @pause_entry_vol_pct > 0 ? ((cur_v * 256) // @pause_entry_vol_pct).clamp(0, 1024) : 0
+          Citrine.resume_sounds(scale_256)
+        else
+          Citrine.resume_sounds
+        end
         Citrine.resume_stream
       end
       nil
@@ -402,7 +414,8 @@ module SoloOasis
             @pause_sel = 0
           else
             mark_track_completed_if_final_room!
-            Citrine.resume_stream
+            Citrine.stop_all_sounds
+            Citrine.stop_stream
             begin_room_transition!(0)
           end
         end
@@ -421,8 +434,11 @@ module SoloOasis
           elsif nav_r
             v = (v + 5).clamp(0, 100)
           end
-          @game.master_volume_pct = v
-          Citrine.set_stream_volume((v * 255) // 100)
+          if v != @game.master_volume_pct
+            @game.master_volume_pct = v
+            duck = @game.music_duck_pct.clamp(0, 100)
+            Citrine.set_stream_volume((v * duck * 255) // 10_000)
+          end
         elsif @pause_sel == 1
           s = (@game.look_sensitivity * 1000.0_f32).round.to_i32
           if nav_l

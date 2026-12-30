@@ -26,6 +26,7 @@ module SoloOasis
     property hand_alpha : Int32
     property look_sensitivity : Float32
     property master_volume_pct : Int32
+    property music_duck_pct : Int32
     property hide_titlecard : Bool
     @player_x : Float32
     @player_y : Float32
@@ -48,6 +49,7 @@ module SoloOasis
       @hand_alpha = 0
       @look_sensitivity = 2.65_f32
       @master_volume_pct = 85
+      @music_duck_pct = 100
       @hide_titlecard = false
       @player_x = 0.0_f32
       @player_y = 0.0_f32

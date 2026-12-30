@@ -198,9 +198,10 @@ module SoloOasis
     end
 
     private def restore_music_volume! : Nil
-      Audio.music_volume = 1.0_f32
+      @base.state.music_duck_pct = 100
       vol_pct = @base.state.master_volume_pct.clamp(0, 100)
-      Citrine.set_stream_volume((vol_pct * 255) // 100)
+      Audio.master_volume = vol_pct.to_f32 * 0.01_f32
+      Audio.music_volume = 1.0_f32
       nil
     end
 
@@ -355,15 +356,15 @@ module SoloOasis
       @base.fps.locked = true
       @base.state.hand_alpha = 0
 
-      Audio.music_volume = 0.10_f32
+      @base.state.music_duck_pct = 10
       vol_pct = @base.state.master_volume_pct.clamp(0, 100)
-      Citrine.set_stream_volume((vol_pct * 26) // 100)
+      Audio.master_volume = vol_pct.to_f32 * 0.01_f32
+      Audio.music_volume = 0.10_f32
 
       vfile = call_vag_filename(slot)
       Citrine.pause_stream
       @active_call = Audio.load_voice(@base.asset_path(vfile))
       Citrine.resume_stream
-      Citrine.set_stream_volume((vol_pct * 26) // 100)
 
       if @active_call.valid?
         @active_call.play

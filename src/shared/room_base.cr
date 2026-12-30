@@ -182,6 +182,7 @@ module SoloOasis
       GL.lighting(false)
 
       vol_pct = @state.master_volume_pct.clamp(0, 100)
+      @state.music_duck_pct = 100
       Audio.reset_buses
       Audio.master_volume = vol_pct.to_f32 * 0.01_f32
 
@@ -795,6 +796,7 @@ module SoloOasis
 
     def exit : Nil
       on_exit
+      Audio.stop_all_sounds
       Audio.stop_music if @has_music
       if @has_model
         Citrine.unload_model(@room_model)
