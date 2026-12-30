@@ -3,13 +3,16 @@
 # and rooted automatically by the Citrine PS2 runtime across all room transitions.
 
 require "citrine"
+require "citrine/fps"
+require "./constants"
+require "./room_registry"
 
 module SoloOasis
-  TRACK_HUB      = 0
-  TRACK_BEEF     = 1
-  TRACK_CHICKEN  = 2
-  TRACK_VEGGIE   = 3
-  TRACK_MUSHROOM = 4
+  TRACK_HUB      = Tracks::HUB
+  TRACK_BEEF     = Tracks::BEEF
+  TRACK_CHICKEN  = Tracks::CHICKEN
+  TRACK_VEGGIE   = Tracks::VEGGIE
+  TRACK_MUSHROOM = Tracks::MUSHROOM
 
   class GameState
     # Persistent Soup Track Progress Flags
@@ -18,7 +21,7 @@ module SoloOasis
     property has_veggie : Bool
     property has_mushroom : Bool
 
-    # Active Room & Transition Request (-1 = stay, 0..31 = transition via Loading Screen)
+    # Active Room & Transition Request (`Rooms::NONE` = stay, `0..31` = transition via Loading Screen)
     property current_room : Int32
     property next_room : Int32
 
@@ -44,12 +47,12 @@ module SoloOasis
       @has_chicken = false
       @has_veggie = false
       @has_mushroom = false
-      @current_room = 0
-      @next_room = -1
+      @current_room = Rooms::STARTING_ROOM
+      @next_room = Rooms::NONE
       @hand_alpha = 0
-      @look_sensitivity = 2.65_f32
-      @master_volume_pct = 85
-      @music_duck_pct = 100
+      @look_sensitivity = Config::DEFAULT_LOOK_SENSITIVITY
+      @master_volume_pct = Config::DEFAULT_MASTER_VOLUME_PCT
+      @music_duck_pct = Config::FULL_VOLUME_PCT
       @hide_titlecard = false
       @player_x = 0.0_f32
       @player_y = 0.0_f32
@@ -58,7 +61,7 @@ module SoloOasis
       @auto_tour = 0
       @play_footstep = false
       @paused = false
-      @dt = 0.016667_f32
+      @dt = Config::DEFAULT_FRAME_DT
       @stream_seconds = 0.0_f32
       @transitions = 0
     end
@@ -79,27 +82,27 @@ module SoloOasis
     end
 
     # Exact sequential room progression matching all 32 `soupjam_2026` `.tscn` `next_room` links:
-    # - Beef (1..9) -> 0
-    # - Chicken (10..22) -> 0
-    # - Veggie (23..29) -> 0
-    # - Mushroom Finale (30 -> 31 -> 0)
+    # - Beef (`FIRST_BEEF..FINAL_BEEF`) -> `STARTING_ROOM`
+    # - Chicken (`FIRST_CHICKEN..FINAL_CHICKEN`) -> `STARTING_ROOM`
+    # - Veggie (`FIRST_VEGGIE..FINAL_VEGGIE`) -> `STARTING_ROOM`
+    # - Mushroom Finale (`THE_PRESS_CONFERENCE -> CREDITS -> STARTING_ROOM`)
     def self.next_room_for(room_id : Int32) : Int32
-      if room_id >= 1 && room_id <= 8
+      if room_id >= Rooms::FIRST_BEEF && room_id < Rooms::FINAL_BEEF
         room_id + 1
-      elsif room_id == 9
-        0
-      elsif room_id >= 10 && room_id <= 21
+      elsif room_id == Rooms::FINAL_BEEF
+        Rooms::STARTING_ROOM
+      elsif room_id >= Rooms::FIRST_CHICKEN && room_id < Rooms::FINAL_CHICKEN
         room_id + 1
-      elsif room_id == 22
-        0
-      elsif room_id >= 23 && room_id <= 28
+      elsif room_id == Rooms::FINAL_CHICKEN
+        Rooms::STARTING_ROOM
+      elsif room_id >= Rooms::FIRST_VEGGIE && room_id < Rooms::FINAL_VEGGIE
         room_id + 1
-      elsif room_id == 29
-        0
-      elsif room_id == 30
-        31
+      elsif room_id == Rooms::FINAL_VEGGIE
+        Rooms::STARTING_ROOM
+      elsif room_id == Rooms::THE_PRESS_CONFERENCE
+        Rooms::CREDITS
       else
-        0
+        Rooms::STARTING_ROOM
       end
     end
   end
@@ -109,30 +112,56 @@ module SoloOasis
   # - D-Pad         : Move Forward/Back & Turn Left/Right (Up/Down/Left/Right in UI)
   # - Show Room Card: Circle, Triangle, R2, L2, Select, L3, R3
   # - Pause         : Start
-  # - Interact      : All other buttons (Cross, Square, L1, R1)
+  # - Interact      : Cross, Square, L1, R1
   module Controls
+    PAD_PORT_PRIMARY   = 0
+    PAD_PORT_SECONDARY = 1
+
+    def self.fps_bindings : Citrine::FPS::FPSBindings
+      Citrine::FPS::FPSBindings.new(
+        jump_button: Button::Triangle,
+        crouch_button: Button::L2,
+        sprint_button: Button::L3,
+        primary_button_a: Button::Cross,
+        primary_button_b: Button::Square,
+        primary_button_c: Button::R1,
+        secondary_button_a: Button::Circle,
+        secondary_button_b: Button::Triangle,
+        secondary_button_c: Button::R2,
+        dpad_turn: true
+      )
+    end
+
+    private def self.either_pad_down?(btn : Button) : Bool
+      Citrine.button_down?(PAD_PORT_PRIMARY, btn) || Citrine.button_down?(PAD_PORT_SECONDARY, btn)
+    end
+
+    private def self.either_pad_pressed?(btn : Button) : Bool
+      Citrine.button_pressed?(PAD_PORT_PRIMARY, btn) || Citrine.button_pressed?(PAD_PORT_SECONDARY, btn)
+    end
+
     def self.show_room_card_down? : Bool
-      Citrine.button_down?(0, Button::Circle) || Citrine.button_down?(1, Button::Circle) ||
-        Citrine.button_down?(0, Button::Triangle) || Citrine.button_down?(1, Button::Triangle) ||
-        Citrine.button_down?(0, Button::R2) || Citrine.button_down?(1, Button::R2) ||
-        Citrine.button_down?(0, Button::L2) || Citrine.button_down?(1, Button::L2) ||
-        Citrine.button_down?(0, Button::Select) || Citrine.button_down?(1, Button::Select) ||
-        Citrine.button_down?(0, Button::L3) || Citrine.button_down?(1, Button::L3) ||
-        Citrine.button_down?(0, Button::R3) || Citrine.button_down?(1, Button::R3)
+      either_pad_down?(Button::Circle) ||
+        either_pad_down?(Button::Triangle) ||
+        either_pad_down?(Button::R2) ||
+        either_pad_down?(Button::L2) ||
+        either_pad_down?(Button::Select) ||
+        either_pad_down?(Button::L3) ||
+        either_pad_down?(Button::R3)
     end
 
     def self.interact_pressed? : Bool
-      Citrine.button_pressed?(0, Button::Cross) || Citrine.button_pressed?(1, Button::Cross) ||
-        Citrine.button_pressed?(0, Button::Square) || Citrine.button_pressed?(1, Button::Square) ||
-        Citrine.button_pressed?(0, Button::L1) || Citrine.button_pressed?(1, Button::L1) ||
-        Citrine.button_pressed?(0, Button::R1) || Citrine.button_pressed?(1, Button::R1)
+      either_pad_pressed?(Button::Cross) ||
+        either_pad_pressed?(Button::Square) ||
+        either_pad_pressed?(Button::L1) ||
+        either_pad_pressed?(Button::R1)
     end
 
     def self.interact_down? : Bool
-      Citrine.button_down?(0, Button::Cross) || Citrine.button_down?(1, Button::Cross) ||
-        Citrine.button_down?(0, Button::Square) || Citrine.button_down?(1, Button::Square) ||
-        Citrine.button_down?(0, Button::L1) || Citrine.button_down?(1, Button::L1) ||
-        Citrine.button_down?(0, Button::R1) || Citrine.button_down?(1, Button::R1)
+      either_pad_down?(Button::Cross) ||
+        either_pad_down?(Button::Square) ||
+        either_pad_down?(Button::L1) ||
+        either_pad_down?(Button::R1)
     end
   end
 end

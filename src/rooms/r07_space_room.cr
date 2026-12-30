@@ -3,9 +3,12 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
-require "../gameplay/hub_and_beef"
+require "../logic/r07_space_room_logic"
 
 class RoomScene < SoloOasis::RoomBase
   @logic : SoloOasis::SpaceRoomLogic?
@@ -13,11 +16,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      7,
+      SoloOasis::Rooms::SPACE_ROOM,
       "r07_space_room",
       Vector3.new(16.25_f32, -9.5_f32, 0.0_f32),
       -1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       true,
       "music.cas",
       true

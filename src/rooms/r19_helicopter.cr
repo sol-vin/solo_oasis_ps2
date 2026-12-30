@@ -3,9 +3,12 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
-require "../gameplay/chicken_track"
+require "../logic/r19_helicopter_logic"
 
 class RoomScene < SoloOasis::RoomBase
   @logic : SoloOasis::HelicopterLogic?
@@ -13,11 +16,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      19,
+      SoloOasis::Rooms::HELICOPTER,
       "r19_helicopter",
       Vector3.new(16.25_f32, -9.5_f32, 0.0_f32),
       -1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       true,
       "music.cas",
       true

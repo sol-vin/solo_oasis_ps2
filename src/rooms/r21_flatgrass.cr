@@ -3,6 +3,9 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
 
@@ -10,11 +13,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      21,
+      SoloOasis::Rooms::FLATGRASS,
       "r21_flatgrass",
       Vector3.new(8.125_f32, -9.5_f32, 0.0_f32),
       -1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       true,
       "music.cas",
       true
@@ -22,8 +25,8 @@ class RoomScene < SoloOasis::RoomBase
   end
 
   def enter
-    @clear_color = Color::White
-    enable_fog!(Color::White, 3.0_f32, 38.0_f32)
+    @clear_color = SoloOasis::Palette::FLATGRASS_FOG_WHITE
+    enable_fog!(SoloOasis::Palette::FLATGRASS_FOG_WHITE, SoloOasis::FlatgrassItems::FOG_START_DIST, SoloOasis::FlatgrassItems::FOG_END_DIST)
     start_music!
     debug_puts "[ROOM] MOUNTED R21 flatgrass"
   end

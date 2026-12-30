@@ -3,9 +3,12 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
-require "../gameplay/chicken_track"
+require "../logic/r12_skull_logic"
 
 class RoomScene < SoloOasis::RoomBase
   @logic : SoloOasis::SkullLogic?
@@ -13,11 +16,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      12,
+      SoloOasis::Rooms::SKULL,
       "r12_skull",
       Vector3.new(16.25_f32, -22.0_f32, 0.0_f32),
       -1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       true,
       "",
       true

@@ -3,9 +3,12 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
-require "../gameplay/hub_and_beef"
+require "../logic/r01_unknown_caller_logic"
 
 class RoomScene < SoloOasis::RoomBase
   @logic : SoloOasis::UnknownCallerLogic?
@@ -13,11 +16,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      1,
+      SoloOasis::Rooms::UNKNOWN_CALLER,
       "r01_unknown_caller",
       Vector3.new(3.25_f32, -2.0_f32, 0.0_f32),
       -1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       true,
       "music.cas",
       true
@@ -26,7 +29,7 @@ class RoomScene < SoloOasis::RoomBase
   end
 
   def enter
-    add_sprite("sp00.cbt", 0.0_f32, -3.80435_f32, 0.0_f32, 1.02_f32, 2.82_f32, 2, 0.0_f32, 0.0_f32, 0.0_f32, 255)
+    add_sprite("sp00.cbt", 0.0_f32, -3.80435_f32, 0.0_f32, 1.02_f32, 2.82_f32, SoloOasis::Config::BILLBOARD_MODE_Y_LOCKED, 0.0_f32, 0.0_f32, 0.0_f32, SoloOasis::Config::MAX_ALPHA_U8_I32)
     lg = SoloOasis::UnknownCallerLogic.new(self)
     lg.set_key_rect(0, 0.05038_f32, 0.02153_f32, 0.26196_f32, 0.20157_f32)
     lg.set_key_rect(1, 0.38035_f32, 0.01957_f32, 0.25693_f32, 0.20548_f32)

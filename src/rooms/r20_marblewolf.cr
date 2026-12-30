@@ -3,9 +3,12 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
-require "../gameplay/chicken_track"
+require "../logic/r20_marblewolf_logic"
 
 class RoomScene < SoloOasis::RoomBase
   @logic : SoloOasis::MarbleWolfLogic?
@@ -13,11 +16,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      20,
+      SoloOasis::Rooms::MARBLE_WOLF,
       "r20_marblewolf",
       Vector3.new(8.125_f32, -2.0_f32, 0.0_f32),
       -1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       true,
       "music.cas",
       true

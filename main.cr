@@ -18,6 +18,9 @@ require "citrine/math"
 require "citrine/gl"
 require "citrine/audio"
 require "./src/generated/rooms_meta"
+require "./src/shared/constants"
+require "./src/shared/palette"
+require "./src/shared/room_registry"
 require "./src/shared/ipc"
 require "./src/shared/loading_screen"
 
@@ -42,6 +45,10 @@ module SoloOasis
 
     PAUSE_MAIN    = 0
     PAUSE_OPTIONS = 1
+
+    PAUSE_SEL_RESUME_OR_VOL = 0
+    PAUSE_SEL_OPTIONS_SENS  = 1
+    PAUSE_SEL_QUIT_OR_BACK  = 2
 
     getter game : GameState
     getter state : Int32
@@ -101,14 +108,14 @@ module SoloOasis
 
       @tex_pbg = Texture.load("assets/global/p_bg.cbt")
       @tex_pttl = Texture.load("assets/global/p_ttl.cbt")
-      @pbtn_sheet = SpriteSheet.load("assets/global/p_btn.cbt", 2, 3)
+      @pbtn_sheet = SpriteSheet.load("assets/global/p_btn.cbt", Config::PAUSE_SHEET_COLS, Config::PAUSE_SHEET_ROWS)
       @tex_obg = Texture.load("assets/global/o_bg.cbt")
       @tex_ruler = Texture.load("assets/global/ruler.cbt")
       @tex_shand = Texture.load("assets/global/s_hand.cbt")
       @tex_hand = Texture.load("assets/global/hand.cbt")
       @tex_boot = Texture.load("assets/global/boot.cbt")
       @tex_lsky = Texture.load("assets/global/l_sky.cbt")
-      @soups_sheet = SpriteSheet.load("assets/global/l_soups.cbt", 2, 2)
+      @soups_sheet = SpriteSheet.load("assets/global/l_soups.cbt", Config::SOUPS_SHEET_COLS, Config::SOUPS_SHEET_ROWS)
       @ui_font = Font.load("assets/global/ui_font.cbf", true)
 
       @footsteps = Citrine::Audio::SoundGroup.load([
@@ -120,23 +127,23 @@ module SoloOasis
 
       @initial_boot = true
       @state = STATE_LOADING
-      @active_room = -1
-      @target_room = 0
+      @active_room = Rooms::NONE
+      @target_room = Rooms::STARTING_ROOM
       @frame_count = 0
       @load_frame = 0
-      @load_phase = 0
+      @load_phase = Config::LOAD_PHASE_UNLOAD
       @load_pct = 0
       @load_anim_t = 0.0_f32
 
       @paused = false
       @pause_page = PAUSE_MAIN
-      @pause_sel = 0
+      @pause_sel = PAUSE_SEL_RESUME_OR_VOL
       @pause_entry_vol_pct = @game.master_volume_pct
       @nav = Citrine::UI::Nav.new
 
       @base_vram_free = Citrine::System.vram_free_blocks
       @base_spu_free = Citrine::System.spu_free_bytes
-      @prof_room = -1
+      @prof_room = Rooms::NONE
       @prof_ovl_b = 0
       @prof_vram_kb = 0
       @prof_spu_kb = 0
@@ -151,7 +158,7 @@ module SoloOasis
       @prof_live_max_b = 0
 
       puts "[SOLO_OASIS] INIT VRAM_FREE=#{@base_vram_free} SPU_FREE=#{@base_spu_free}"
-      puts "[SOLO_OASIS] LOADING_START FROM=-1 TO=0"
+      puts "[SOLO_OASIS] LOADING_START FROM=#{Rooms::NONE} TO=#{Rooms::STARTING_ROOM}"
     end
 
     private def reset_room_profiler!(rid : Int32, ovl_b : Int32, vram_free_after : Int32, spu_free_after : Int32) : Nil
@@ -159,8 +166,8 @@ module SoloOasis
       s_bytes = @base_spu_free > spu_free_after ? (@base_spu_free - spu_free_after) : 0
       @prof_room = rid
       @prof_ovl_b = ovl_b
-      @prof_vram_kb = (v_blks * 256) // 1024
-      @prof_spu_kb = s_bytes // 1024
+      @prof_vram_kb = (v_blks * Config::VRAM_BLOCK_BYTES) // Config::BYTES_PER_KB
+      @prof_spu_kb = s_bytes // Config::BYTES_PER_KB
       @prof_frames = 0
       @prof_warmup = 0
       @prof_work_sum_us = 0_i64
@@ -176,12 +183,12 @@ module SoloOasis
     private def sample_room_profiler! : Nil
       return if @prof_room < 0 || @paused
       @prof_warmup += 1
-      return if @prof_warmup <= 2
+      return if @prof_warmup <= Config::PROFILER_WARMUP_FRAMES
 
       work_us = Citrine::System.work_us
       frame_us = Citrine::System.frame_us
       gif_qwc = Citrine::System.gif_qwc
-      return if frame_us <= 0 || frame_us > 500_000 || work_us < 0 || work_us > 500_000
+      return if frame_us <= 0 || frame_us > Config::PROFILER_MAX_VALID_US || work_us < 0 || work_us > Config::PROFILER_MAX_VALID_US
 
       live_b = Citrine::System.live_heap_bytes
 
@@ -202,23 +209,23 @@ module SoloOasis
       w_avg = (@prof_work_sum_us // n).to_i32
       f_avg = (@prof_frame_sum_us // n).to_i32
       q_avg = (@prof_qwc_sum // n).to_i32
-      avg_fps10 = f_avg > 0 ? (10_000_000 // f_avg) : 600
-      min_fps10 = @prof_frame_max_us > 0 ? (10_000_000 // @prof_frame_max_us) : 600
-      avg_fps10 = 600 if avg_fps10 > 600
-      min_fps10 = 600 if min_fps10 > 600
-      heap_kb = @prof_live_max_b // 1024
+      avg_fps10 = f_avg > 0 ? (Config::FPS10_NUMERATOR // f_avg) : Config::FPS10_CAP
+      min_fps10 = @prof_frame_max_us > 0 ? (Config::FPS10_NUMERATOR // @prof_frame_max_us) : Config::FPS10_CAP
+      avg_fps10 = Config::FPS10_CAP if avg_fps10 > Config::FPS10_CAP
+      min_fps10 = Config::FPS10_CAP if min_fps10 > Config::FPS10_CAP
+      heap_kb = @prof_live_max_b // Config::BYTES_PER_KB
       puts "[PROFILE] ROOM=#{@prof_room} FRAMES=#{@prof_frames} WORK_AVG_US=#{w_avg} WORK_MAX_US=#{@prof_work_max_us} FRAME_AVG_US=#{f_avg} FRAME_MAX_US=#{@prof_frame_max_us} AVG_FPS10=#{avg_fps10} MIN_FPS10=#{min_fps10} QWC_AVG=#{q_avg} QWC_MAX=#{@prof_qwc_max} OVL_B=#{@prof_ovl_b} HEAP_KB=#{heap_kb} VRAM_KB=#{@prof_vram_kb} SPU_KB=#{@prof_spu_kb}"
-      @prof_room = -1
+      @prof_room = Rooms::NONE
       @prof_frames = 0
       nil
     end
 
     private def mark_track_completed_if_final_room! : Nil
       case @active_room
-      when  9 then @game.has_beef = true     # Final room of Beef track (R09 satan)
-      when 22 then @game.has_chicken = true  # Final room of Chicken track (R22 wraths_room)
-      when 29 then @game.has_veggie = true   # Final room of Veggie track (R29 thebuns)
-      when 31 then @game.has_mushroom = true # Final room of Mushroom track (R31 credits)
+      when Rooms::FINAL_BEEF     then @game.has_beef = true
+      when Rooms::FINAL_CHICKEN  then @game.has_chicken = true
+      when Rooms::FINAL_VEGGIE   then @game.has_veggie = true
+      when Rooms::FINAL_MUSHROOM then @game.has_mushroom = true
       end
       nil
     end
@@ -226,14 +233,14 @@ module SoloOasis
     def begin_room_transition!(dest_room : Int32) : Nil
       flush_room_profiler!
       @initial_boot = false
-      @target_room = dest_room.clamp(0, 31)
+      @target_room = dest_room.clamp(Rooms::STARTING_ROOM, Rooms::LAST_INDEX)
       @state = STATE_LOADING
       @load_frame = 0
-      @load_phase = 0
-      @load_pct = 5
+      @load_phase = Config::LOAD_PHASE_UNLOAD
+      @load_pct = Config::INITIAL_LOAD_PCT
       @paused = false
       @game.paused = false
-      @game.next_room = -1
+      @game.next_room = Rooms::NONE
       @game.hand_alpha = 0
       puts "[SOLO_OASIS] LOADING_START FROM=#{@active_room} TO=#{@target_room}"
       nil
@@ -241,8 +248,8 @@ module SoloOasis
 
     def step_frame : Nil
       dt = Citrine.get_delta_time
-      dt = 0.016667_f32 if dt <= 0.0_f32
-      dt = 0.05_f32 if dt > 0.05_f32
+      dt = Config::DEFAULT_FRAME_DT if dt <= 0.0_f32
+      dt = Config::MAX_FRAME_DT if dt > Config::MAX_FRAME_DT
       @game.dt = dt
       @frame_count += 1
       @load_anim_t += dt
@@ -262,7 +269,7 @@ module SoloOasis
         step_playing(dt)
       end
 
-      if (@frame_count % 120) == 0
+      if (@frame_count % Config::SOAK_LOG_INTERVAL_FRAMES) == 0
         emit_telemetry_log!
       end
       nil
@@ -274,7 +281,7 @@ module SoloOasis
       if Citrine::Overlay.loaded?
         Citrine::Overlay.unload
       end
-      @active_room = -1
+      @active_room = Rooms::NONE
       @base_vram_free = Citrine::System.vram_free_blocks
       @base_spu_free = Citrine::System.spu_free_bytes
       mapped_b = GC.stats.heap_size
@@ -300,11 +307,11 @@ module SoloOasis
       @load_frame += 1
 
       if @initial_boot
-        if @load_frame == 4
+        if @load_frame == Config::BOOT_UNLOAD_FRAME
           unload_current_overlay!
-        elsif @load_frame == 24
+        elsif @load_frame == Config::BOOT_MOUNT_FRAME
           mount_target_overlay!
-        elsif @load_frame >= 36
+        elsif @load_frame >= Config::BOOT_DONE_FRAME
           @initial_boot = false
           @state = STATE_PLAYING
         end
@@ -312,29 +319,29 @@ module SoloOasis
       end
 
       fast = @game.auto_tour != 0
-      unload_f = 4
-      mount_f = fast ? 9 : 22
-      done_f = fast ? 15 : (@initial_boot ? 110 : 44)
+      unload_f = Config::TRANSITION_UNLOAD_FRAME
+      mount_f = fast ? Config::TRANSITION_MOUNT_FRAME_FAST : Config::TRANSITION_MOUNT_FRAME_NORMAL
+      done_f = fast ? Config::TRANSITION_DONE_FRAME_FAST : (@initial_boot ? Config::TRANSITION_DONE_FRAME_INITIAL : Config::TRANSITION_DONE_FRAME_NORMAL)
 
       if @load_frame < unload_f
-        @load_phase = 0
-        @load_pct = (@load_frame * 20) // unload_f
+        @load_phase = Config::LOAD_PHASE_UNLOAD
+        @load_pct = (@load_frame * Config::LOAD_PCT_PRE_UNLOAD) // unload_f
       elsif @load_frame == unload_f
-        @load_phase = 0
-        @load_pct = 22
+        @load_phase = Config::LOAD_PHASE_UNLOAD
+        @load_pct = Config::LOAD_PCT_AT_UNLOAD
         unload_current_overlay!
       elsif @load_frame < mount_f
-        @load_phase = 1
+        @load_phase = Config::LOAD_PHASE_MOUNTING
         span = mount_f - unload_f
-        @load_pct = 22 + ((@load_frame - unload_f) * 42) // (span > 0 ? span : 1)
+        @load_pct = Config::LOAD_PCT_AT_UNLOAD + ((@load_frame - unload_f) * Config::LOAD_PCT_MOUNT_SPAN) // (span > 0 ? span : 1)
       elsif @load_frame == mount_f
-        @load_phase = 2
-        @load_pct = 68
+        @load_phase = Config::LOAD_PHASE_MOUNTED
+        @load_pct = Config::LOAD_PCT_AT_MOUNT
         mount_target_overlay!
       elsif @load_frame < done_f
-        @load_phase = 3
+        @load_phase = Config::LOAD_PHASE_SETTLING
         span = done_f - mount_f
-        @load_pct = (68 + ((@load_frame - mount_f) * 32) // (span > 0 ? span : 1)).clamp(0, 100)
+        @load_pct = (Config::LOAD_PCT_AT_MOUNT + ((@load_frame - mount_f) * Config::LOAD_PCT_POST_SPAN) // (span > 0 ? span : 1)).clamp(0, Config::MAX_PROGRESS_PCT)
       else
         @state = STATE_PLAYING
       end
@@ -359,13 +366,13 @@ module SoloOasis
 
       if @game.play_footstep
         @game.play_footstep = false
-        Audio.master_volume = @game.master_volume_pct.clamp(0, 100).to_f32 * 0.01_f32
-        @footsteps.play_next(0.86_f32)
+        Audio.master_volume = @game.master_volume_pct.clamp(0, Config::FULL_VOLUME_PCT).to_f32 * Config::PERCENT_TO_UNIT
+        @footsteps.play_next(Config::GLOBAL_FOOTSTEP_VOLUME)
       end
 
       nxt = @game.next_room
-      if nxt >= 0 && nxt < 32
-        mark_track_completed_if_final_room! if nxt == 0
+      if nxt >= Rooms::STARTING_ROOM && nxt < Rooms::COUNT
+        mark_track_completed_if_final_room! if nxt == Rooms::STARTING_ROOM
         begin_room_transition!(nxt)
       end
       nil
@@ -375,16 +382,16 @@ module SoloOasis
       @paused = !@paused
       @game.paused = @paused
       @pause_page = PAUSE_MAIN
-      @pause_sel = 0
+      @pause_sel = PAUSE_SEL_RESUME_OR_VOL
       @nav.reset!
       if @paused
-        @pause_entry_vol_pct = @game.master_volume_pct.clamp(0, 100)
+        @pause_entry_vol_pct = @game.master_volume_pct.clamp(0, Config::FULL_VOLUME_PCT)
         Citrine.pause_stream
         Citrine.pause_sounds
       else
-        cur_v = @game.master_volume_pct.clamp(0, 100)
+        cur_v = @game.master_volume_pct.clamp(0, Config::FULL_VOLUME_PCT)
         if cur_v != @pause_entry_vol_pct
-          scale_256 = @pause_entry_vol_pct > 0 ? ((cur_v * 256) // @pause_entry_vol_pct).clamp(0, 1024) : 0
+          scale_256 = @pause_entry_vol_pct > 0 ? ((cur_v * Config::PAUSE_SCALE_UNITY_256) // @pause_entry_vol_pct).clamp(0, Config::PAUSE_SCALE_MAX_256) : 0
           Citrine.resume_sounds(scale_256)
         else
           Citrine.resume_sounds
@@ -403,50 +410,51 @@ module SoloOasis
 
       if @pause_page == PAUSE_MAIN
         if nav_u
-          @pause_sel = (@pause_sel + 2) % 3
+          @pause_sel = (@pause_sel + Config::PAUSE_MENU_ITEMS - 1) % Config::PAUSE_MENU_ITEMS
         elsif nav_d
-          @pause_sel = (@pause_sel + 1) % 3
+          @pause_sel = (@pause_sel + 1) % Config::PAUSE_MENU_ITEMS
         elsif Controls.interact_pressed?
           case @pause_sel
-          when 0 then toggle_pause!
-          when 1
+          when PAUSE_SEL_RESUME_OR_VOL
+            toggle_pause!
+          when PAUSE_SEL_OPTIONS_SENS
             @pause_page = PAUSE_OPTIONS
-            @pause_sel = 0
+            @pause_sel = PAUSE_SEL_RESUME_OR_VOL
           else
             mark_track_completed_if_final_room!
             Citrine.stop_all_sounds
             Citrine.stop_stream
-            begin_room_transition!(0)
+            begin_room_transition!(Rooms::STARTING_ROOM)
           end
         end
       else
         if nav_u
-          @pause_sel = (@pause_sel + 2) % 3
+          @pause_sel = (@pause_sel + Config::PAUSE_MENU_ITEMS - 1) % Config::PAUSE_MENU_ITEMS
         elsif nav_d
-          @pause_sel = (@pause_sel + 1) % 3
-        elsif @pause_sel == 2 && Controls.interact_pressed?
+          @pause_sel = (@pause_sel + 1) % Config::PAUSE_MENU_ITEMS
+        elsif @pause_sel == PAUSE_SEL_QUIT_OR_BACK && Controls.interact_pressed?
           @pause_page = PAUSE_MAIN
-          @pause_sel = 1
-        elsif @pause_sel == 0
+          @pause_sel = PAUSE_SEL_OPTIONS_SENS
+        elsif @pause_sel == PAUSE_SEL_RESUME_OR_VOL
           v = @game.master_volume_pct
           if nav_l
-            v = (v - 5).clamp(0, 100)
+            v = (v - Config::VOLUME_STEP_PCT).clamp(0, Config::FULL_VOLUME_PCT)
           elsif nav_r
-            v = (v + 5).clamp(0, 100)
+            v = (v + Config::VOLUME_STEP_PCT).clamp(0, Config::FULL_VOLUME_PCT)
           end
           if v != @game.master_volume_pct
             @game.master_volume_pct = v
-            duck = @game.music_duck_pct.clamp(0, 100)
-            Citrine.set_stream_volume((v * duck * 255) // 10_000)
+            duck = @game.music_duck_pct.clamp(0, Config::FULL_VOLUME_PCT)
+            Citrine.set_stream_volume((v * duck * Config::STREAM_VOL_MAX_255) // Config::STREAM_VOL_DIVISOR)
           end
-        elsif @pause_sel == 1
-          s = (@game.look_sensitivity * 1000.0_f32).round.to_i32
+        elsif @pause_sel == PAUSE_SEL_OPTIONS_SENS
+          s = (@game.look_sensitivity * Config::SENS_MILLI_SCALE).round.to_i32
           if nav_l
-            s = (s - 270).clamp(650, 6050)
+            s = (s - Config::SENS_MILLI_STEP).clamp(Config::SENS_MILLI_MIN, Config::SENS_MILLI_MAX)
           elsif nav_r
-            s = (s + 270).clamp(650, 6050)
+            s = (s + Config::SENS_MILLI_STEP).clamp(Config::SENS_MILLI_MIN, Config::SENS_MILLI_MAX)
           end
-          @game.look_sensitivity = s.to_f32 * 0.001_f32
+          @game.look_sensitivity = s.to_f32 * Config::SENS_MILLI_INV
         end
       end
       nil
@@ -463,12 +471,18 @@ module SoloOasis
         if Citrine::Overlay.loaded?
           Citrine::Overlay.draw
         else
-          Citrine.clear_background(Color::Black)
+          Citrine.clear_background(Palette::BLACK)
         end
 
-        hand_a = @game.hand_alpha.clamp(0, 255)
-        if !@paused && hand_a > 4 && @tex_hand.valid?
-          @tex_hand.draw(300, 204, width: 40, height: 40, tint: Color.new(255_u8, 255_u8, 255_u8, hand_a.to_u8))
+        hand_a = @game.hand_alpha.clamp(0, Config::MAX_ALPHA_U8_I32)
+        if !@paused && hand_a > Config::HAND_MIN_DRAW_ALPHA && @tex_hand.valid?
+          @tex_hand.draw(
+            Config::HAND_ICON_X,
+            Config::HAND_ICON_Y,
+            width: Config::HAND_ICON_SIZE,
+            height: Config::HAND_ICON_SIZE,
+            tint: Palette.with_alpha(Palette::WHITE, hand_a)
+          )
         end
 
         if @paused
@@ -480,66 +494,71 @@ module SoloOasis
 
     private def draw_btn_sheet_cell(cell : Int32, x : Int32, y : Int32, w : Int32, h : Int32, selected : Bool) : Nil
       if @pbtn_sheet.valid?
-        tint = selected ? Color.new(255_u8, 240_u8, 150_u8, 255_u8) : Color.new(210_u8, 206_u8, 214_u8, 225_u8)
+        tint = selected ? Palette::PAUSE_BTN_SELECTED : Palette::PAUSE_BTN_IDLE
         @pbtn_sheet.draw(cell, x, y, width: w, height: h, tint: tint)
         if selected
-          @pbtn_sheet.draw(5, x - 42, y + 4, width: 34, height: h - 8)
+          @pbtn_sheet.draw(
+            Config::BTN_CELL_CURSOR,
+            x + Config::PAUSE_CURSOR_OFFSET_X,
+            y + Config::PAUSE_CURSOR_OFFSET_Y,
+            width: Config::PAUSE_CURSOR_W,
+            height: h - Config::PAUSE_CURSOR_INSET_H
+          )
         end
       end
       nil
     end
 
     private def draw_pause_menu : Nil
-      Citrine.draw_rectangle(0, 0, 640, 448, Color.new(8_u8, 8_u8, 12_u8, 185_u8))
+      Citrine.draw_rectangle(0, 0, Config::SCREEN_WIDTH, Config::SCREEN_HEIGHT, Palette::PAUSE_BACKDROP_DIM)
 
       if @pause_page == PAUSE_MAIN
         if @tex_pbg.valid?
-          @tex_pbg.draw(162, 16, width: 316, height: 416, tint: Color.new(255_u8, 255_u8, 255_u8, 240_u8))
+          @tex_pbg.draw(Config::PAUSE_BG_X, Config::PAUSE_BG_Y, width: Config::PAUSE_BG_W, height: Config::PAUSE_BG_H, tint: Palette::PAUSE_PANEL_TINT)
         else
-          Citrine.draw_rectangle(162, 16, 316, 416, Color.new(26_u8, 22_u8, 32_u8, 240_u8))
+          Citrine.draw_rectangle(Config::PAUSE_BG_X, Config::PAUSE_BG_Y, Config::PAUSE_BG_W, Config::PAUSE_BG_H, Palette::PAUSE_PANEL_FALLBACK)
         end
 
-        # `title.png` is 1650x928 (1.7780 : 1 = 16:9); 244x144 renders at 1.7785 : 1 on PS2 640x448!
-        @tex_pttl.draw(198, 38, width: 244, height: 144) if @tex_pttl.valid?
+        @tex_pttl.draw(Config::PAUSE_TITLE_X, Config::PAUSE_TITLE_Y, width: Config::PAUSE_TITLE_W, height: Config::PAUSE_TITLE_H) if @tex_pttl.valid?
 
-        draw_btn_sheet_cell(0, 236, 206, 168, 44, @pause_sel == 0)
-        draw_btn_sheet_cell(1, 236, 266, 168, 44, @pause_sel == 1)
-        draw_btn_sheet_cell(3, 236, 326, 168, 44, @pause_sel == 2)
+        draw_btn_sheet_cell(Config::BTN_CELL_RESUME, Config::PAUSE_BTN_X, Config::PAUSE_BTN_RESUME_Y, Config::PAUSE_BTN_W, Config::PAUSE_BTN_H, @pause_sel == PAUSE_SEL_RESUME_OR_VOL)
+        draw_btn_sheet_cell(Config::BTN_CELL_OPTIONS, Config::PAUSE_BTN_X, Config::PAUSE_BTN_OPTIONS_Y, Config::PAUSE_BTN_W, Config::PAUSE_BTN_H, @pause_sel == PAUSE_SEL_OPTIONS_SENS)
+        draw_btn_sheet_cell(Config::BTN_CELL_QUIT, Config::PAUSE_BTN_X, Config::PAUSE_BTN_QUIT_Y, Config::PAUSE_BTN_W, Config::PAUSE_BTN_H, @pause_sel == PAUSE_SEL_QUIT_OR_BACK)
       else
         if @tex_obg.valid?
-          @tex_obg.draw(92, 86, width: 456, height: 276)
+          @tex_obg.draw(Config::OPTIONS_BG_X, Config::OPTIONS_BG_Y, width: Config::OPTIONS_BG_W, height: Config::OPTIONS_BG_H)
         else
-          Citrine.draw_rectangle(92, 86, 456, 276, Color.new(242_u8, 245_u8, 250_u8, 255_u8))
+          Citrine.draw_rectangle(Config::OPTIONS_BG_X, Config::OPTIONS_BG_Y, Config::OPTIONS_BG_W, Config::OPTIONS_BG_H, Palette::OPTIONS_PANEL_FALLBACK)
         end
 
-        vol = @game.master_volume_pct.clamp(0, 100)
-        sens_m = (@game.look_sensitivity * 1000.0_f32).round.to_i32.clamp(650, 6050)
-        sens_pct = ((sens_m - 650) * 100) // 5400
-        ink = Color.new(10_u8, 10_u8, 14_u8, 255_u8)
+        vol = @game.master_volume_pct.clamp(0, Config::FULL_VOLUME_PCT)
+        sens_m = (@game.look_sensitivity * Config::SENS_MILLI_SCALE).round.to_i32.clamp(Config::SENS_MILLI_MIN, Config::SENS_MILLI_MAX)
+        sens_pct = ((sens_m - Config::SENS_MILLI_MIN) * Config::FULL_VOLUME_PCT) // Config::SENS_MILLI_SPAN
+        ink = Palette::MENU_INK_DARK
 
-        if @pause_sel == 0 && @pbtn_sheet.valid?
-          @pbtn_sheet.draw(5, 112, 122, width: 26, height: 28)
+        if @pause_sel == PAUSE_SEL_RESUME_OR_VOL && @pbtn_sheet.valid?
+          @pbtn_sheet.draw(Config::BTN_CELL_CURSOR, Config::OPTIONS_CURSOR_X, Config::OPTIONS_VOL_CURSOR_Y, width: Config::OPTIONS_CURSOR_W, height: Config::OPTIONS_CURSOR_H)
         end
-        @ui_font.draw_centered("VOLUME:", 212, 120, 16, ink)
-        @ui_font.draw_centered("#{vol}%", 212, 141, 16, ink)
-        @tex_ruler.draw(296, 108, width: 208, height: 86) if @tex_ruler.valid?
+        @ui_font.draw_centered("VOLUME:", Config::OPTIONS_LABEL_CX, Config::OPTIONS_VOL_LABEL_Y, Config::OPTIONS_FONT_SIZE, ink)
+        @ui_font.draw_centered("#{vol}%", Config::OPTIONS_LABEL_CX, Config::OPTIONS_VOL_VALUE_Y, Config::OPTIONS_FONT_SIZE, ink)
+        @tex_ruler.draw(Config::OPTIONS_RULER_X, Config::OPTIONS_VOL_RULER_Y, width: Config::OPTIONS_RULER_W, height: Config::OPTIONS_RULER_H) if @tex_ruler.valid?
         if @tex_shand.valid?
-          hx0 = 318 + (vol * 144) // 100
-          @tex_shand.draw(hx0, 114, width: 74, height: 65)
+          hx0 = Config::OPTIONS_SLIDER_BASE_X + (vol * Config::OPTIONS_SLIDER_SPAN_X) // Config::FULL_VOLUME_PCT
+          @tex_shand.draw(hx0, Config::OPTIONS_VOL_HAND_Y, width: Config::OPTIONS_HAND_W, height: Config::OPTIONS_HAND_H)
         end
 
-        if @pause_sel == 1 && @pbtn_sheet.valid?
-          @pbtn_sheet.draw(5, 112, 208, width: 26, height: 28)
+        if @pause_sel == PAUSE_SEL_OPTIONS_SENS && @pbtn_sheet.valid?
+          @pbtn_sheet.draw(Config::BTN_CELL_CURSOR, Config::OPTIONS_CURSOR_X, Config::OPTIONS_SENS_CURSOR_Y, width: Config::OPTIONS_CURSOR_W, height: Config::OPTIONS_CURSOR_H)
         end
-        @ui_font.draw_centered("SENSITIVITY:", 212, 206, 16, ink)
-        @ui_font.draw_centered("#{sens_pct}%", 212, 227, 16, ink)
-        @tex_ruler.draw(296, 194, width: 208, height: 86) if @tex_ruler.valid?
+        @ui_font.draw_centered("SENSITIVITY:", Config::OPTIONS_LABEL_CX, Config::OPTIONS_SENS_LABEL_Y, Config::OPTIONS_FONT_SIZE, ink)
+        @ui_font.draw_centered("#{sens_pct}%", Config::OPTIONS_LABEL_CX, Config::OPTIONS_SENS_VALUE_Y, Config::OPTIONS_FONT_SIZE, ink)
+        @tex_ruler.draw(Config::OPTIONS_RULER_X, Config::OPTIONS_SENS_RULER_Y, width: Config::OPTIONS_RULER_W, height: Config::OPTIONS_RULER_H) if @tex_ruler.valid?
         if @tex_shand.valid?
-          hx1 = 318 + (sens_pct * 144) // 100
-          @tex_shand.draw(hx1, 200, width: 74, height: 65)
+          hx1 = Config::OPTIONS_SLIDER_BASE_X + (sens_pct * Config::OPTIONS_SLIDER_SPAN_X) // Config::FULL_VOLUME_PCT
+          @tex_shand.draw(hx1, Config::OPTIONS_SENS_HAND_Y, width: Config::OPTIONS_HAND_W, height: Config::OPTIONS_HAND_H)
         end
 
-        draw_btn_sheet_cell(4, 260, 308, 120, 44, @pause_sel == 2)
+        draw_btn_sheet_cell(Config::BTN_CELL_BACK, Config::OPTIONS_BACK_X, Config::OPTIONS_BACK_Y, Config::OPTIONS_BACK_W, Config::OPTIONS_BACK_H, @pause_sel == PAUSE_SEL_QUIT_OR_BACK)
       end
       nil
     end
@@ -551,7 +570,7 @@ module SoloOasis
       spu_free = Citrine::System.spu_free_bytes
       ovl_id = Citrine::Overlay.active_id
       tr_cnt = @game.transitions
-      st_ms = (@game.stream_seconds * 1000.0_f32).to_i32
+      st_ms = (@game.stream_seconds * Config::MS_PER_SECOND).to_i32
       puts "[SOAK] F=#{@frame_count} STATE=#{@state} ROOM=#{@active_room} OVL=#{ovl_id} TR=#{tr_cnt} STREAM_MS=#{st_ms} LIVE_B=#{live_b} MAPPED_B=#{mapped_b} VRAM_FREE=#{vram_free} SPU_FREE=#{spu_free}"
       nil
     end
@@ -559,8 +578,8 @@ module SoloOasis
 end
 
 Citrine.boot_screen(false)
-Citrine.init_window(640, 448, "Solo Oasis : Unlimited Places (PS2)")
-Citrine.set_target_fps(60)
+Citrine.init_window(SoloOasis::Config::SCREEN_WIDTH, SoloOasis::Config::SCREEN_HEIGHT, "Solo Oasis : Unlimited Places (PS2)")
+Citrine.set_target_fps(SoloOasis::Config::TARGET_FPS)
 
 shell = SoloOasis::HostShell.new
 

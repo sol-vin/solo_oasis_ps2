@@ -1,4 +1,5 @@
 require "./scene_extractor"
+require "../src/shared/room_registry"
 
 module SoloOasisAssetTools
   alias Media = Citrine::Importers::FluoriteMedia
@@ -525,14 +526,14 @@ module SoloOasisAssetTools
       ex: rsize[0] * 0.5_f32 + 4.0_f32, ey: flr_hy, ez: rsize[2] * 0.5_f32 + 4.0_f32
     )
 
-    # 2. Room outer walls: solid in `starting_room`, `LAYER_EXIT` triggers (`user_id = 1`) in all other rooms!
+    # 2. Room outer walls: solid in `starting_room`, `LAYER_EXIT` triggers (`WorldIds::EXIT_WALL_TRIGGER`) in all other rooms!
     hx_w = rsize[0] * 0.5_f32
     hy_w = rsize[1] * 0.6_f32
     hz_w = rsize[2] * 0.5_f32
     wall_cy = (slug == "architect") ? 2.0_f32 : 0.0_f32
     is_exit = (slug != "starting_room")
     w_layer = is_exit ? layer_exit : layer_world
-    w_uid = is_exit ? 1_u16 : 0_u16
+    w_uid = is_exit ? SoloOasis::WorldIds::EXIT_WALL_TRIGGER.to_u16 : SoloOasis::WorldIds::SOLID_WORLD.to_u16
     [
       {hx_w, 0.0_f32, 0.5_f32, hy_w, hz_w + 1.0_f32},
       {-hx_w, 0.0_f32, 0.5_f32, hy_w, hz_w + 1.0_f32},
@@ -625,8 +626,8 @@ module SoloOasisAssetTools
     }
 
     # 3. Scan StaticBody3D & Area3D nodes for world colliders, proximity triggers, and ClickAction targets
-    zone_uid_seq = 10
-    click_uid_seq = 50
+    zone_uid_seq = SoloOasis::WorldIds::ZONE_TRIGGER_BASE
+    click_uid_seq = SoloOasis::WorldIds::INTERACT_PROP_BASE
     ov_tex_seq = 0
     ov_sfx_seq = 0
     ov_tex_cache = Hash(String, Tuple(String, TexCond::ConditionedInfo)).new
@@ -680,7 +681,7 @@ module SoloOasisAssetTools
           end
         else
           scene.nodes.each do |cn|
-            add_shape_node.call(cn, false, layer_world, 0) if cn.parent == fp && cn.type == "CollisionShape3D"
+            add_shape_node.call(cn, false, layer_world, SoloOasis::WorldIds::SOLID_WORLD) if cn.parent == fp && cn.type == "CollisionShape3D"
           end
         end
       elsif n.type == "Area3D"
@@ -698,14 +699,14 @@ module SoloOasisAssetTools
           # Assign deterministic user_ids for starting_room portals vs standard proximity zones
           uid = if slug == "starting_room"
                   case fp
-                  when "Beef/Info"          then 11
-                  when "Chicken/Info"       then 12
-                  when "Veggie/Info"        then 13
-                  when "Mushroom/Info"      then 14
-                  when "Beef/Next Soup"     then 101
-                  when "Chicken/Next Soup"  then 102
-                  when "Veggie/Next Soup"   then 103
-                  when "Mushroom/Next Soup" then 104
+                  when "Beef/Info"          then SoloOasis::StartingRoomItems::ZONE_BEEF_CARD
+                  when "Chicken/Info"       then SoloOasis::StartingRoomItems::ZONE_CHICKEN_CARD
+                  when "Veggie/Info"        then SoloOasis::StartingRoomItems::ZONE_VEGGIE_CARD
+                  when "Mushroom/Info"      then SoloOasis::StartingRoomItems::ZONE_MUSHROOM_CARD
+                  when "Beef/Next Soup"     then SoloOasis::StartingRoomItems::PORTAL_BEEF_SOUP
+                  when "Chicken/Next Soup"  then SoloOasis::StartingRoomItems::PORTAL_CHICKEN_SOUP
+                  when "Veggie/Next Soup"   then SoloOasis::StartingRoomItems::PORTAL_VEGGIE_SOUP
+                  when "Mushroom/Next Soup" then SoloOasis::StartingRoomItems::PORTAL_MUSHROOM_SOUP
                   else                           zone_uid_seq += 1
                   end
                 else
@@ -720,7 +721,7 @@ module SoloOasisAssetTools
 
           # Extract child TextureRect / Label / AudioStreamPlayer for standard proximity overlays
           # (marblewolf renders its VBox capsule + 3 RichTextLabel rainbows directly in MarbleWolfLogic!)
-          if uid < 100 && !["skull", "sad_cactus", "crystal", "architect", "bathroom", "marblewolf"].includes?(slug)
+          if uid < SoloOasis::WorldIds::DYNAMIC_BODY_BASE && !["skull", "sad_cactus", "crystal", "architect", "bathroom", "marblewolf"].includes?(slug)
             bg1 = ""
             bg2 = ""
             lbl_txt = ""

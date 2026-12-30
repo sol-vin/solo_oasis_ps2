@@ -3,9 +3,12 @@
 
 require "citrine"
 require "citrine/overlay"
+require "../shared/constants"
+require "../shared/palette"
+require "../shared/room_registry"
 require "../shared/ipc"
 require "../shared/room_base"
-require "../gameplay/veggie_and_finale"
+require "../logic/r31_credits_logic"
 
 class RoomScene < SoloOasis::RoomBase
   @logic : SoloOasis::CreditsLogic?
@@ -13,11 +16,11 @@ class RoomScene < SoloOasis::RoomBase
   def initialize(state : SoloOasis::GameState)
     super(
       state,
-      31,
+      SoloOasis::Rooms::CREDITS,
       "r31_credits",
       Vector3.new(-0.00737_f32, -9.5_f32, 0.0_f32),
       1.5708_f32,
-      -1,
+      SoloOasis::Rooms::NONE,
       false,
       "music.cas",
       false

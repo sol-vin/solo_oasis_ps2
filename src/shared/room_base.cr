@@ -1,9 +1,9 @@
 # Idiomatic GC-Managed 3D Room Base for All 32 `COV1` Overlays
 # Inherits `Citrine::OverlayScene(SoloOasis::GameState)` with zero raw pointers:
 # - `room.cbm` perspective-correct STQ model + `world.ccol` 3D collision & trigger world
-# - `FPSController3D` physics, DualShock 2 + USB Keyboard/Mouse look & interaction
-# - Room `tc.cbt` TitleCard HUD (0.25s delay -> 1.0s fade-in -> 4.0s hold -> 1.0s fade-out + 0.3s peek)
-# - Room entry white `%Flash` fade-in (0.35s) & exit-wall trigger (`uid=1`) transition dispatch
+# - Callback-driven `FPSController3D` physics, DualShock 2 + USB Keyboard/Mouse look & interaction
+# - Typed `RoomItemRegistry` (`#registry`) replacing raw numeric trigger/prop checks
+# - Room `tc.cbt` TitleCard HUD, white entry flash fade-in & `WorldIds::EXIT_WALL_TRIGGER` dispatch
 # - Typed `Array(SpriteProp)` 3D billboard props & `Array(ZoneOverlay)` 2D proximity cards
 # - Custom room `.vag` footsteps via `Audio::SoundGroup` (or Host global footsteps)
 # - Automatic GS VRAM texture, SPU2 `.vag` SFX, and Tier-2 Heap reclamation on overlay unload!
@@ -17,6 +17,9 @@ require "citrine/audio"
 require "citrine/billboard3d"
 require "citrine/collision3d"
 require "citrine/fps"
+require "./constants"
+require "./palette"
+require "./room_registry"
 require "./ipc"
 
 module SoloOasis
@@ -104,11 +107,16 @@ module SoloOasis
   end
 
   class RoomBase < Citrine::OverlayScene(SoloOasis::GameState)
+    ASCII_LF    = 10_u8
+    ASCII_CR    = 13_u8
+    ASCII_SPACE = 32_u8
+
     getter room_id : Int32
     getter next_room_id : Int32
     getter dir_name : String
     getter world : Citrine::Collision3D::CollisionWorld3D
     getter fps : Citrine::FPS::FPSController3D
+    getter registry : RoomItemRegistry
     getter room_model : Model
     getter room_font : Font
     getter has_font : Bool
@@ -147,12 +155,12 @@ module SoloOasis
       @room_id : Int32,
       @dir_name : String,
       spawn_pos : Vector3,
-      spawn_yaw : Float32 = -1.5707964_f32,
-      @next_room_id : Int32 = -1,
+      spawn_yaw : Float32 = Config::DEFAULT_SPAWN_YAW,
+      @next_room_id : Int32 = Rooms::NONE,
       has_titlecard : Bool = true,
       music_file : String = "music.cas",
       @music_loop : Bool = true,
-      extra_colliders : Int32 = 32,
+      extra_colliders : Int32 = Config::DEFAULT_EXTRA_COLLIDERS,
     )
       super(state)
       if @next_room_id < 0
@@ -161,18 +169,18 @@ module SoloOasis
 
       @room_time = 0.0_f32
       @frame_count = 0
-      @clear_color = Color.new(6_u8, 6_u8, 8_u8, 255_u8)
-      @exit_enabled = (@room_id != 0)
+      @clear_color = Palette::ROOM_VOID_DARK
+      @exit_enabled = (@room_id != Rooms::STARTING_ROOM)
       @auto_hand_icon = true
       @footsteps_enabled = true
-      @footstep_volume = 0.85_f32
+      @footstep_volume = Config::ROOM_FOOTSTEP_VOLUME
       @unfogged_sprite_idx = -1
       @rainbow_zones = false
       @fog_enabled = false
       @fog_height_mode = false
-      @fog_color = Color::Black
-      @fog_start = 2.0_f32
-      @fog_end = 20.0_f32
+      @fog_color = Palette::BLACK
+      @fog_start = Config::DEFAULT_FOG_START
+      @fog_end = Config::DEFAULT_FOG_END
       @room_font = Font.default
       @has_font = false
       @flash_alpha = 1.0_f32
@@ -181,24 +189,37 @@ module SoloOasis
       GL.force_nearest_filter(true)
       GL.lighting(false)
 
-      vol_pct = @state.master_volume_pct.clamp(0, 100)
-      @state.music_duck_pct = 100
+      vol_pct = @state.master_volume_pct.clamp(0, Config::FULL_VOLUME_PCT)
+      @state.music_duck_pct = Config::FULL_VOLUME_PCT
       Audio.reset_buses
-      Audio.master_volume = vol_pct.to_f32 * 0.01_f32
+      Audio.master_volume = vol_pct.to_f32 * Config::PERCENT_TO_UNIT
 
       @tex_cache = Hash(String, Texture).new
       @sprites = [] of SpriteProp
       @zones = [] of ZoneOverlay
       @footsteps = Citrine::Audio::SoundGroup.new(Audio::Bus::SFX)
+      @registry = RoomItemRegistry.new
+
+      if @exit_enabled
+        @registry.register_portal(WorldIds::EXIT_WALL_TRIGGER, @next_room_id, "room_exit_wall")
+      end
 
       @room_model = Citrine.load_model(asset_path("room.cbm"))
       @has_model = (@room_model.handle > 0_u32)
       @world = Citrine::Collision3D::CollisionWorld3D.load(asset_path("world.ccol"), extra_colliders)
 
       @fps = Citrine::FPS::FPSController3D.new(spawn_pos, spawn_yaw, 0.0_f32)
-      @fps.dpad_turn = true
-      @fps.look_sensitivity = @state.look_sensitivity.clamp(0.4_f32, 9.0_f32)
-      @fps.sync_camera!
+      @fps.bindings = Controls.fps_bindings
+      @fps.look_sensitivity = @state.look_sensitivity.clamp(Config::MIN_LOOK_SENSITIVITY, Config::MAX_LOOK_SENSITIVITY)
+      @fps.on_footstep do |_ctrl, _foot_idx|
+        if @footsteps_enabled
+          if !@footsteps.empty?
+            @footsteps.play_next(@footstep_volume)
+          else
+            @state.play_footstep = true
+          end
+        end
+      end
 
       if has_titlecard
         @tc_tex = Texture.load(asset_path("tc.cbt"))
@@ -213,11 +234,28 @@ module SoloOasis
       @has_music = false
 
       @state.current_room = @room_id
-      @state.next_room = -1
+      @state.next_room = Rooms::NONE
       @state.hand_alpha = 0
       @state.hide_titlecard = false
       @state.room_frames = 0
       @state.player_pos = @fps.position
+    end
+
+    # Declarative registry helpers so rooms & codegen describe items by semantic role
+    def register_portal(id : Int32, target_room : Int32, name : String, enabled : Bool = true) : Int32
+      @registry.register_portal(id, target_room, name, enabled)
+    end
+
+    def register_zone_item(id : Int32, name : String, hazard : Bool = false, enabled : Bool = true) : Int32
+      @registry.register_zone(id, name, hazard, enabled)
+    end
+
+    def register_interact_prop(id : Int32, name : String, value : Int32 = 0, enabled : Bool = true) : Int32
+      @registry.register_interact_prop(id, name, value, enabled)
+    end
+
+    def register_collectible(id : Int32, name : String, value : Int32 = 0, enabled : Bool = true) : Int32
+      @registry.register_collectible(id, name, value, enabled)
     end
 
     def start_music! : Nil
@@ -268,11 +306,11 @@ module SoloOasis
       tex_rel : String,
       x : Float32, y : Float32, z : Float32,
       w : Float32, h : Float32,
-      mode : Int32 = 2,
+      mode : Int32 = Config::BILLBOARD_MODE_Y_LOCKED,
       yaw : Float32 = 0.0_f32,
       bob_amp : Float32 = 0.0_f32,
       bob_period : Float32 = 0.0_f32,
-      alpha : Int32 = 255,
+      alpha : Int32 = Config::MAX_ALPHA_U8_I32,
       visible : Bool = true,
     ) : Int32
       tex = load_cached_texture(tex_rel)
@@ -283,8 +321,8 @@ module SoloOasis
         Vector3.new(x, y, z),
         w, h, mode, yaw,
         bob_amp, bob_period,
-        idx.to_f32 * 0.37_f32,
-        alpha.clamp(0, 255),
+        idx.to_f32 * Config::SPRITE_PHASE_STEP,
+        alpha.clamp(0, Config::MAX_ALPHA_U8_I32),
         visible
       )
       idx
@@ -298,15 +336,15 @@ module SoloOasis
 
     def set_sprite_alpha(idx : Int32, alpha : Int32) : Nil
       return if idx < 0 || idx >= @sprites.size
-      @sprites[idx].alpha = alpha.clamp(0, 255)
+      @sprites[idx].alpha = alpha.clamp(0, Config::MAX_ALPHA_U8_I32)
       nil
     end
 
     private def wrap_single_block(raw : String, fsz : Int32, max_w : Int32) : String
       return "" if raw.bytesize == 0
-      limit_w = max_w > 32 ? max_w : 32
+      limit_w = max_w > Config::ZONE_MIN_WRAP_WIDTH ? max_w : Config::ZONE_MIN_WRAP_WIDTH
       space_w = @has_font ? @room_font.measure(" ", fsz) : (fsz // 3)
-      space_w = 4 if space_w < 3
+      space_w = Config::ZONE_FALLBACK_SPACE_WIDTH if space_w < Config::ZONE_MIN_SPACE_WIDTH
 
       out = ""
       n = raw.bytesize
@@ -315,17 +353,16 @@ module SoloOasis
 
       while ls <= n
         le = ls
-        while le < n && raw.byte_at(le) != 10_u8
+        while le < n && raw.byte_at(le) != ASCII_LF
           le += 1
         end
 
-        # Trim trailing CR/spaces on this input line
         te = le
-        while te > ls && (raw.byte_at(te - 1) == 13_u8 || raw.byte_at(te - 1) == 32_u8)
+        while te > ls && (raw.byte_at(te - 1) == ASCII_CR || raw.byte_at(te - 1) == ASCII_SPACE)
           te -= 1
         end
         ts = ls
-        while ts < te && raw.byte_at(ts) == 32_u8
+        while ts < te && raw.byte_at(ts) == ASCII_SPACE
           ts += 1
         end
 
@@ -337,12 +374,12 @@ module SoloOasis
           cur_w = 0
           ws = ts
           while ws < te
-            while ws < te && raw.byte_at(ws) == 32_u8
+            while ws < te && raw.byte_at(ws) == ASCII_SPACE
               ws += 1
             end
             break if ws >= te
             we = ws
-            while we < te && raw.byte_at(we) != 32_u8
+            while we < te && raw.byte_at(we) != ASCII_SPACE
               we += 1
             end
             word = raw[ws, we - ws]
@@ -378,7 +415,7 @@ module SoloOasis
       n = s.bytesize
       i = 0
       while i + 1 < n
-        if s.byte_at(i) == 10_u8 && s.byte_at(i + 1) == 10_u8
+        if s.byte_at(i) == ASCII_LF && s.byte_at(i + 1) == ASCII_LF
           return i
         end
         i += 1
@@ -393,20 +430,22 @@ module SoloOasis
       text : String = "",
       sfx_rel : String = "",
       rev_sfx_rel : String = "",
-      fade_time : Float32 = 0.5_f32,
-      x1 : Int32 = 180, y1 : Int32 = 110, w1 : Int32 = 280, h1 : Int32 = 220,
-      x2 : Int32 = 180, y2 : Int32 = 110, w2 : Int32 = 280, h2 : Int32 = 220,
-      tx : Int32 = 120, ty : Int32 = 180, tw : Int32 = 400, th : Int32 = 100,
-      font_size : Int32 = 16,
-      text_align : Int32 = 1,
+      fade_time : Float32 = Config::ZONE_DEFAULT_FADE_TIME,
+      x1 : Int32 = Config::ZONE_DEFAULT_X, y1 : Int32 = Config::ZONE_DEFAULT_Y, w1 : Int32 = Config::ZONE_DEFAULT_W, h1 : Int32 = Config::ZONE_DEFAULT_H,
+      x2 : Int32 = Config::ZONE_DEFAULT_X, y2 : Int32 = Config::ZONE_DEFAULT_Y, w2 : Int32 = Config::ZONE_DEFAULT_W, h2 : Int32 = Config::ZONE_DEFAULT_H,
+      tx : Int32 = Config::ZONE_DEFAULT_TX, ty : Int32 = Config::ZONE_DEFAULT_TY, tw : Int32 = Config::ZONE_DEFAULT_TW, th : Int32 = Config::ZONE_DEFAULT_TH,
+      font_size : Int32 = Config::ZONE_DEFAULT_FONT_SIZE,
+      text_align : Int32 = TextAlign::Center,
       text_black : Bool = false,
     ) : Int32
+      @registry.register_zone(uid, "proximity_overlay_#{uid}")
+
       t1 = load_cached_texture(bg1_rel)
       t2 = load_cached_texture(bg2_rel)
       s1 = sfx_rel != "" ? Audio.load_sfx(asset_path(sfx_rel)) : Sound.new(0_u32)
       s2 = rev_sfx_rel != "" ? Audio.load_sfx(asset_path(rev_sfx_rel)) : Sound.new(0_u32)
-      spd = fade_time > 0.05_f32 ? (1.0_f32 / fade_time) : 4.0_f32
-      fsz = font_size.clamp(8, 64)
+      spd = fade_time > Config::ZONE_MIN_FADE_TIME ? (1.0_f32 / fade_time) : Config::ZONE_FAST_FADE_SPEED
+      fsz = font_size.clamp(Config::ZONE_MIN_FONT_SIZE, Config::ZONE_MAX_FONT_SIZE)
 
       has_b1 = t1.handle > 0_u32
       wrapped_full = text != "" ? wrap_single_block(text, fsz, tw) : ""
@@ -417,11 +456,11 @@ module SoloOasis
         if sep_i > 0
           raw_ttl = text[0, sep_i]
           rest_i = sep_i + 2
-          while rest_i < text.bytesize && text.byte_at(rest_i) == 10_u8
+          while rest_i < text.bytesize && text.byte_at(rest_i) == ASCII_LF
             rest_i += 1
           end
           raw_bdy = rest_i < text.bytesize ? text[rest_i, text.bytesize - rest_i] : ""
-          ttl_part = wrap_single_block(raw_ttl, fsz, tw - 8)
+          ttl_part = wrap_single_block(raw_ttl, fsz, tw - Config::CARD_TITLE_INSET_W)
           bdy_part = wrap_single_block(raw_bdy, fsz, tw)
         end
       end
@@ -436,13 +475,14 @@ module SoloOasis
         x2, y2, w2, h2,
         tx, ty, tw, th,
         fsz,
-        text_align.clamp(0, 2),
+        text_align.clamp(TextAlign::Left, TextAlign::Right),
         text_black
       )
       idx
     end
 
     def set_zone_enabled(uid : Int32, enabled : Bool) : Nil
+      @registry.set_enabled(uid, enabled)
       i = 0
       while i < @zones.size
         z = @zones[i]
@@ -462,17 +502,13 @@ module SoloOasis
     end
 
     def request_transition(target_room : Int32) : Nil
-      @state.next_room = target_room.clamp(0, 31)
+      @state.next_room = target_room.clamp(Rooms::STARTING_ROOM, Rooms::LAST_INDEX)
       nil
     end
 
     def interact_pressed? : Bool
       return false if @fps.locked
-      key_ez = Citrine::Input::Keyboard.connected? && (
-        Citrine::Input::Keyboard.key_pressed?(Citrine::Input::Keyboard::KEY_E) ||
-        Citrine::Input::Keyboard.key_pressed?(Citrine::Input::Keyboard::KEY_Z)
-      )
-      Controls.interact_pressed? || @fps.mouse_lmb_just_pressed || key_ez
+      @fps.primary_interact_pressed? || Controls.interact_pressed?
     end
 
     def show_room_card_down? : Bool
@@ -501,15 +537,15 @@ module SoloOasis
       return if @state.paused
 
       dt = @state.dt > 0.0_f32 ? @state.dt : dt_raw
-      dt = 0.016667_f32 if dt <= 0.0_f32
-      dt = 0.05_f32 if dt > 0.05_f32
+      dt = Config::DEFAULT_FRAME_DT if dt <= 0.0_f32
+      dt = Config::MAX_FRAME_DT if dt > Config::MAX_FRAME_DT
 
       @room_time += dt
       @frame_count += 1
       @state.room_frames = @frame_count
 
-      Audio.master_volume = @state.master_volume_pct.clamp(0, 100).to_f32 * 0.01_f32
-      @fps.look_sensitivity = @state.look_sensitivity.clamp(0.4_f32, 9.0_f32)
+      Audio.master_volume = @state.master_volume_pct.clamp(0, Config::FULL_VOLUME_PCT).to_f32 * Config::PERCENT_TO_UNIT
+      @fps.look_sensitivity = @state.look_sensitivity.clamp(Config::MIN_LOOK_SENSITIVITY, Config::MAX_LOOK_SENSITIVITY)
 
       if @music_armed && !@has_music
         @has_music = true
@@ -520,7 +556,7 @@ module SoloOasis
       @state.stream_seconds = Audio.stream_elapsed_seconds
 
       if @flash_alpha > 0.0_f32
-        @flash_alpha -= dt * 2.85_f32
+        @flash_alpha -= dt * Config::ENTRY_FLASH_FADE_RATE
         @flash_alpha = 0.0_f32 if @flash_alpha < 0.0_f32
       end
 
@@ -529,35 +565,26 @@ module SoloOasis
       tour_val = @state.auto_tour
       if tour_val != 0
         if tour_val > 1
-          @fps.yaw = @fps.yaw + 4.2_f32 * dt
-          @fps.sync_camera!
+          @fps.yaw = @fps.yaw + Config::AUTO_TOUR_YAW_SPEED_RAD_SEC * dt
         end
-        tour_dwell = tour_val > 1 ? tour_val : 12
+        tour_dwell = tour_val > 1 ? tour_val : Config::AUTO_TOUR_DEFAULT_DWELL
         if @frame_count >= tour_dwell && @state.next_room < 0
-          if @room_id == 0
+          if @room_id == Rooms::STARTING_ROOM
             @state.has_beef = true
             @state.has_chicken = true
             @state.has_veggie = true
           end
-          request_transition((@room_id + 1) % 32)
-        end
-      end
-
-      if @footsteps_enabled && @fps.footstep_triggered
-        if !@footsteps.empty?
-          @footsteps.play_next(@footstep_volume)
-        else
-          @state.play_footstep = true
+          request_transition((@room_id + 1) % Rooms::COUNT)
         end
       end
 
       if @auto_hand_icon
-        target_hand = @fps.focused_user_id >= 50 ? 235 : 0
+        target_hand = @registry.interactable?(@fps.focused_user_id) ? Config::HAND_ACTIVE_ALPHA : 0
         cur_hand = @state.hand_alpha
         if cur_hand < target_hand
-          cur_hand = (cur_hand + (dt * 1200.0_f32).to_i32).clamp(0, target_hand)
+          cur_hand = (cur_hand + (dt * Config::HAND_FADE_RATE).to_i32).clamp(0, target_hand)
         elsif cur_hand > target_hand
-          cur_hand = (cur_hand - (dt * 1200.0_f32).to_i32).clamp(target_hand, 255)
+          cur_hand = (cur_hand - (dt * Config::HAND_FADE_RATE).to_i32).clamp(target_hand, Config::MAX_ALPHA_U8_I32)
         end
         @state.hand_alpha = cur_hand
       end
@@ -565,11 +592,11 @@ module SoloOasis
       zi = 0
       while zi < @zones.size
         z = @zones[zi]
-        active = z.enabled && @world.trigger_active?(z.uid)
-        if z.enabled && @world.trigger_entered?(z.uid) && z.sfx.valid?
+        active = z.enabled && @fps.trigger_active?(z.uid)
+        if z.enabled && @fps.trigger_entered?(z.uid) && z.sfx.valid?
           z.rev_sfx.stop if z.rev_sfx.valid?
           z.sfx.play
-        elsif z.enabled && @world.trigger_exited?(z.uid) && z.rev_sfx.valid?
+        elsif z.enabled && @fps.trigger_exited?(z.uid) && z.rev_sfx.valid?
           z.sfx.stop if z.sfx.valid?
           z.rev_sfx.play
         end
@@ -583,13 +610,13 @@ module SoloOasis
       end
 
       if @has_tc && !@state.hide_titlecard && show_room_card_down?
-        @tc_peek_alpha = (@tc_peek_alpha + dt * 3.4_f32).clamp(0.0_f32, 1.0_f32)
+        @tc_peek_alpha = (@tc_peek_alpha + dt * Config::TC_PEEK_FADE_RATE).clamp(0.0_f32, 1.0_f32)
       else
-        @tc_peek_alpha = (@tc_peek_alpha - dt * 3.4_f32).clamp(0.0_f32, 1.0_f32)
+        @tc_peek_alpha = (@tc_peek_alpha - dt * Config::TC_PEEK_FADE_RATE).clamp(0.0_f32, 1.0_f32)
       end
 
-      if @exit_enabled && @room_time >= 0.35_f32 && @state.next_room < 0
-        if @world.trigger_active?(1)
+      if @exit_enabled && @room_time >= Config::EXIT_ARM_DELAY_SEC && @state.next_room < 0
+        if @fps.trigger_active?(WorldIds::EXIT_WALL_TRIGGER)
           request_transition(@next_room_id)
         end
       end
@@ -621,7 +648,7 @@ module SoloOasis
       end
 
       if @has_model
-        Citrine.draw_model(@room_model, Vector3.zero, 1.0_f32, Color::White)
+        Citrine.draw_model(@room_model, Vector3.zero, 1.0_f32, Palette::WHITE)
       end
 
       cam = @fps.camera
@@ -630,7 +657,7 @@ module SoloOasis
         sp = @sprites[si]
         if sp.visible && sp.alpha > 0
           py = sp.pos.y
-          if sp.bob_amp > 0.001_f32 && sp.bob_period > 0.05_f32
+          if sp.bob_amp > 0.001_f32 && sp.bob_period > Config::ZONE_MIN_FADE_TIME
             cyc = (@room_time / sp.bob_period) + sp.phase
             cyc_i = cyc.to_i32
             frac = cyc - cyc_i.to_f32
@@ -639,13 +666,19 @@ module SoloOasis
             py += sp.bob_amp * eased
           end
 
-          bmode = sp.mode == 0 ? Citrine::Billboard3D::BillboardMode::FixedWall : (sp.mode == 1 ? Citrine::Billboard3D::BillboardMode::FullView : Citrine::Billboard3D::BillboardMode::YLocked)
-          tint = Color.new(255_u8, 255_u8, 255_u8, sp.alpha.to_u8)
+          bmode = if sp.mode == Config::BILLBOARD_MODE_FIXED_WALL
+                    Citrine::Billboard3D::BillboardMode::FixedWall
+                  elsif sp.mode == Config::BILLBOARD_MODE_FULL_VIEW
+                    Citrine::Billboard3D::BillboardMode::FullView
+                  else
+                    Citrine::Billboard3D::BillboardMode::YLocked
+                  end
+          tint = Palette.with_alpha(Palette::WHITE, sp.alpha)
 
           skip_fog = (@fog_enabled && si == @unfogged_sprite_idx)
           GL.fog_enabled(false) if skip_fog
 
-          if sp.alpha < 250
+          if sp.alpha < Config::SPRITE_OPAQUE_THRESHOLD
             Citrine::Billboard3D.draw(
               cam, sp.tex, Vector3.new(sp.pos.x, py, sp.pos.z), sp.w, sp.h,
               mode: bmode, tint: tint, wall_yaw: sp.yaw,
@@ -670,9 +703,9 @@ module SoloOasis
       zi = 0
       while zi < @zones.size
         z = @zones[zi]
-        if z.alpha > 0.01_f32
-          a_u8 = (z.alpha * 255.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
-          tint = Color.new(255_u8, 255_u8, 255_u8, a_u8)
+        if z.alpha > Config::VISIBLE_ALPHA_EPSILON
+          a_u8 = (z.alpha * Config::MAX_ALPHA_F32).clamp(0.0_f32, Config::MAX_ALPHA_F32).to_u8
+          tint = Palette.with_alpha(Palette::WHITE, a_u8)
           if z.has_bg1
             z.bg1.draw(z.x1, z.y1, width: z.w1, height: z.h1, tint: tint)
           end
@@ -688,35 +721,41 @@ module SoloOasis
 
       if @has_tc && !@state.hide_titlecard
         auto_a = 0.0_f32
-        if @room_time >= 0.25_f32 && @room_time < 1.25_f32
-          auto_a = @room_time - 0.25_f32
-        elsif @room_time >= 1.25_f32 && @room_time < 5.25_f32
+        if @room_time >= Config::TC_DELAY_SEC && @room_time < Config::TC_FADE_IN_END_SEC
+          auto_a = @room_time - Config::TC_DELAY_SEC
+        elsif @room_time >= Config::TC_FADE_IN_END_SEC && @room_time < Config::TC_HOLD_END_SEC
           auto_a = 1.0_f32
-        elsif @room_time >= 5.25_f32 && @room_time < 6.25_f32
-          auto_a = 1.0_f32 - (@room_time - 5.25_f32)
+        elsif @room_time >= Config::TC_HOLD_END_SEC && @room_time < Config::TC_FADE_OUT_END_SEC
+          auto_a = 1.0_f32 - (@room_time - Config::TC_HOLD_END_SEC)
         end
         eff_a = @tc_peek_alpha > auto_a ? @tc_peek_alpha : auto_a
-        if eff_a > 0.01_f32
-          ta = (eff_a * 245.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
-          tw = @tc_tex.width > 0 ? @tc_tex.width : 256
-          th = @tc_tex.height > 0 ? @tc_tex.height : 64
-          dw = 256
-          dh = ((dw * th) // tw).clamp(48, 160)
-          @tc_tex.draw(640 - dw - 16, 16, width: dw, height: dh, tint: Color.new(255_u8, 255_u8, 255_u8, ta))
+        if eff_a > Config::VISIBLE_ALPHA_EPSILON
+          ta = (eff_a * Config::TC_MAX_ALPHA).clamp(0.0_f32, Config::MAX_ALPHA_F32).to_u8
+          tw = @tc_tex.width > 0 ? @tc_tex.width : Config::TC_DEFAULT_TEX_W
+          th = @tc_tex.height > 0 ? @tc_tex.height : Config::TC_DEFAULT_TEX_H
+          dw = Config::TC_DRAW_W
+          dh = ((dw * th) // tw).clamp(Config::TC_MIN_DRAW_H, Config::TC_MAX_DRAW_H)
+          @tc_tex.draw(
+            Config::SCREEN_WIDTH - dw - Config::TC_MARGIN_PX,
+            Config::TC_MARGIN_PX,
+            width: dw,
+            height: dh,
+            tint: Palette.with_alpha(Palette::WHITE, ta)
+          )
         end
       end
 
-      if @flash_alpha > 0.01_f32
-        fa = (@flash_alpha * 255.0_f32).clamp(0.0_f32, 255.0_f32).to_u8
-        Citrine.draw_rectangle(0, 0, 640, 448, Color.new(255_u8, 255_u8, 255_u8, fa))
+      if @flash_alpha > Config::VISIBLE_ALPHA_EPSILON
+        fa = (@flash_alpha * Config::MAX_ALPHA_F32).clamp(0.0_f32, Config::MAX_ALPHA_F32).to_u8
+        Citrine.draw_rectangle(0, 0, Config::SCREEN_WIDTH, Config::SCREEN_HEIGHT, Palette.with_alpha(Palette::WHITE, fa))
       end
       nil
     end
 
     private def draw_black_ink_with_paper_halo(text : String, ax : Int32, ay : Int32, fsz : Int32, alpha : UInt8, align : Int32, gap : Int32) : Nil
-      halo_a = ((alpha.to_i32 * 210) // 255).clamp(0, 255).to_u8
-      halo = Color.new(238_u8, 238_u8, 234_u8, halo_a)
-      ink = Color.new(12_u8, 10_u8, 14_u8, alpha)
+      halo_a = ((alpha.to_i32 * Config::TEXT_HALO_ALPHA_SCALE) // Config::MAX_ALPHA_U8_I32).clamp(0, Config::MAX_ALPHA_U8_I32).to_u8
+      halo = Palette.with_alpha(Palette::CARD_PAPER_HALO, halo_a)
+      ink = Palette.with_alpha(Palette::CARD_INK_DARK, alpha)
       @room_font.draw_aligned(text, ax - 1, ay, fsz, halo, align: align, extra_line_gap: gap)
       @room_font.draw_aligned(text, ax + 1, ay, fsz, halo, align: align, extra_line_gap: gap)
       @room_font.draw_aligned(text, ax, ay - 1, fsz, halo, align: align, extra_line_gap: gap)
@@ -726,9 +765,9 @@ module SoloOasis
     end
 
     private def draw_light_text_with_outline(text : String, ax : Int32, ay : Int32, fsz : Int32, alpha : UInt8, align : Int32, gap : Int32) : Nil
-      out_a = ((alpha.to_i32 * 235) // 255).clamp(0, 255).to_u8
-      out_col = Color.new(12_u8, 8_u8, 14_u8, out_a)
-      fg_col = Color.new(255_u8, 249_u8, 232_u8, alpha)
+      out_a = ((alpha.to_i32 * Config::TEXT_OUTLINE_ALPHA_SCALE) // Config::MAX_ALPHA_U8_I32).clamp(0, Config::MAX_ALPHA_U8_I32).to_u8
+      out_col = Palette.with_alpha(Palette::TEXT_OUTLINE_DARK, out_a)
+      fg_col = Palette.with_alpha(Palette::TEXT_WARM_IVORY, alpha)
       @room_font.draw_aligned(text, ax - 1, ay, fsz, out_col, align: align, extra_line_gap: gap)
       @room_font.draw_aligned(text, ax + 1, ay, fsz, out_col, align: align, extra_line_gap: gap)
       @room_font.draw_aligned(text, ax, ay - 1, fsz, out_col, align: align, extra_line_gap: gap)
@@ -739,29 +778,28 @@ module SoloOasis
     end
 
     private def draw_zone_text_formatted(z : ZoneOverlay, alpha : UInt8, rainbow : Bool) : Nil
-      raw_lh = @has_font ? @room_font.scaled_line_height(z.font_size) : (z.font_size + 4)
+      raw_lh = @has_font ? @room_font.scaled_line_height(z.font_size) : (z.font_size + Config::CARD_TITLE_LINE_PAD)
       max_step = (z.font_size * 3) // 2
-      eff_step = raw_lh > max_step ? max_step : (raw_lh + 2)
+      eff_step = raw_lh > max_step ? max_step : (raw_lh + Config::FALLBACK_LINE_GAP)
       eff_gap = eff_step - raw_lh
 
-      # Dedicated index-card layout (`starting_room` notecards): center title in upper header band and body on ruled lines!
       if z.text_black && z.has_bg1 && z.title_text != ""
         cx = z.x1 + z.w1 // 2
         ttl_lines = @room_font.line_count(z.title_text)
         ttl_lines = 1 if ttl_lines < 1
-        ttl_step = z.font_size + 4
+        ttl_step = z.font_size + Config::CARD_TITLE_LINE_PAD
         ttl_gap = ttl_step - raw_lh
-        ttl_y = z.y1 + (ttl_lines > 1 ? 8 : 11)
+        ttl_y = z.y1 + (ttl_lines > 1 ? Config::CARD_TITLE_Y_MULTI_LINE : Config::CARD_TITLE_Y_SINGLE_LINE)
         draw_black_ink_with_paper_halo(z.title_text, cx, ttl_y, z.font_size, alpha, TextAlign::Center, ttl_gap)
 
         if z.body_text != ""
           bdy_lines = @room_font.line_count(z.body_text)
           bdy_lines = 1 if bdy_lines < 1
-          body_top = z.y1 + (ttl_lines > 1 ? 58 : 46)
-          body_bot = z.y1 + z.h1 - 10
+          body_top = z.y1 + (ttl_lines > 1 ? Config::CARD_BODY_TOP_MULTI_TITLE : Config::CARD_BODY_TOP_SINGLE)
+          body_bot = z.y1 + z.h1 - Config::CARD_BODY_BOTTOM_PAD
           avail_h = body_bot - body_top
           bdy_h = bdy_lines * eff_step
-          bdy_y = avail_h > bdy_h ? (body_top + (avail_h - bdy_h) // 2 - 2) : body_top
+          bdy_y = avail_h > bdy_h ? (body_top + (avail_h - bdy_h) // 2 - Config::CARD_BODY_CENTER_NUDGE_Y) : body_top
           draw_black_ink_with_paper_halo(z.body_text, cx, bdy_y, z.font_size, alpha, TextAlign::Center, eff_gap)
         end
         return
@@ -788,14 +826,16 @@ module SoloOasis
           draw_light_text_with_outline(z.text, anchor_x, draw_y, z.font_size, alpha, z.text_align, eff_gap)
         end
       else
-        fg = z.text_black ? Color.new(12_u8, 10_u8, 10_u8, alpha) : Color.new(248_u8, 244_u8, 236_u8, alpha)
-        @room_font.draw_aligned(z.text, anchor_x, draw_y, z.font_size, fg, align: z.text_align, extra_line_gap: 2)
+        base_fg = z.text_black ? Palette::FALLBACK_INK_DARK : Palette::FALLBACK_TEXT_LIGHT
+        fg = Palette.with_alpha(base_fg, alpha)
+        @room_font.draw_aligned(z.text, anchor_x, draw_y, z.font_size, fg, align: z.text_align, extra_line_gap: Config::FALLBACK_LINE_GAP)
       end
       nil
     end
 
     def exit : Nil
       on_exit
+      @fps.clear_callbacks!
       Audio.stop_all_sounds
       Audio.stop_music if @has_music
       if @has_model
