@@ -485,7 +485,11 @@ module SoloOasisAssetTools
               next if sext.path.starts_with?("res://sounds/footstep") # covered by global step1..4!
               vag_fn = "fs#{fs_idx}.vag"
               vol_db = fn.props["volume_db"]?.try(&.strip.to_f32?) || 0.0_f32
-              fs_gain = (10.0_f64 ** (vol_db.to_f64 / 20.0_f64)).to_f32.clamp(0.08_f32, 2.5_f32)
+              fs_gain = if slug == "a_sunday_drive"
+                          0.28_f32
+                        else
+                          (10.0_f64 ** (vol_db.to_f64 / 20.0_f64)).to_f32.clamp(0.08_f32, 2.5_f32)
+                        end
               spu_b, _ = bake_vag_gain(res_to_abs(sext.path), File.join(out_dir, vag_fn), 11_025, gain: fs_gain)
               if spu_b > 0
                 res.footsteps << vag_fn

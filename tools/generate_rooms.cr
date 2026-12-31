@@ -272,6 +272,8 @@ module SoloOasisRoomCodegen
           f.puts "    @clear_color = SoloOasis::Palette::DARK_ROOM_FOG_BLACK"
           f.puts "    enable_fog!(SoloOasis::Palette::DARK_ROOM_FOG_BLACK, SoloOasis::GhostRoomItems::FOG_START_DIST, SoloOasis::GhostRoomItems::FOG_END_DIST)"
           f.puts "    @unfogged_sprite_idx = SoloOasis::GhostRoomItems::SPRITE_MOON_UNFOGGED"
+        when "helicopter"
+          f.puts "    @footsteps_enabled = false"
         end
 
         r.footsteps.each do |fs|

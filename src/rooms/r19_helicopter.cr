@@ -29,6 +29,7 @@ class RoomScene < SoloOasis::RoomBase
   end
 
   def enter
+    @footsteps_enabled = false
     @logic = SoloOasis::HelicopterLogic.new(self)
     start_music!
     debug_puts "[ROOM] MOUNTED R19 helicopter"

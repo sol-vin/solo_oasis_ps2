@@ -8,7 +8,7 @@ require "../shared/room_base"
 module SoloOasis
   class SundayDriveLogic
     DRIVE_FOOTSTEP_INTERVAL = 3.00_f32
-    DRIVE_FOOTSTEP_VOLUME   = 0.55_f32
+    DRIVE_FOOTSTEP_VOLUME   = 0.90_f32
     DASH_BOB_FREQ_RAD       = 9.00_f32
     DASH_BOB_AMP_PX         = 1.50_f32
     DASH_SRC_MID_Y          =        2

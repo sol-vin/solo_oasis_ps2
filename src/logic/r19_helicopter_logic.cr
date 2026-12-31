@@ -45,6 +45,7 @@ module SoloOasis
     @clouds : Array(CloudProp)
 
     def initialize(@base : RoomBase)
+      @base.footsteps_enabled = false
       @cockpit_tex = Texture.load(@base.asset_path("cockpit.cbt"))
       @cloud_tex = Texture.load(@base.asset_path("cloud.cbt"))
       @clouds = Array(CloudProp).new(HelicopterItems::CLOUD_COUNT)
