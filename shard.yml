@@ -1,5 +1,5 @@
 name: solo_oasis_ps2
-version: 1.2.0
+version: 1.2.1
 
 authors:
   - sol.vin
@@ -8,9 +8,10 @@ crystal: ">= 1.15.0"
 
 license: MIT
 description: |
-  Solo Oasis : Unlimited Places — PlayStation 2 port built on Citrine Engine.
-  Features code-first per-room contiguous DVD LBA blocks, COV1 dynamic room overlays,
-  GoldSrc 3D FPS controller, zero-CLI libffmpeg + CBF2 + CBM2 GLTF/GLB asset baking, and 32 rooms.
+  Solo Oasis : Unlimited Places — PlayStation 2 port built on Citrine PS2 SDK (v0.1.104+).
+  Features code-first per-room contiguous DVD LBA blocks, 32 COV1 dynamic room overlays,
+  callback-driven GoldSrc 3D FPSController3D, compile-time annotation reflection,
+  and zero-CLI libffmpeg + CBF2 + CBM2 GLTF/GLB asset baking.
 
 dependencies:
   libffmpeg:

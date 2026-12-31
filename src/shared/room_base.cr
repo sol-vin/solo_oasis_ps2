@@ -209,6 +209,7 @@ module SoloOasis
       @world = Citrine::Collision3D::CollisionWorld3D.load(asset_path("world.ccol"), extra_colliders)
 
       @fps = Citrine::FPS::FPSController3D.new(spawn_pos, spawn_yaw, 0.0_f32)
+      @fps.port = Citrine::FPS::FPSController3D::PORT_ANY_DUAL
       @fps.bindings = Controls.fps_bindings
       @fps.look_sensitivity = @state.look_sensitivity.clamp(Config::MIN_LOOK_SENSITIVITY, Config::MAX_LOOK_SENSITIVITY)
       @fps.on_footstep do |_ctrl, _foot_idx|

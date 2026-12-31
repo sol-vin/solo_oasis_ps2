@@ -14,12 +14,22 @@ module SoloOasis
   TRACK_VEGGIE   = Tracks::VEGGIE
   TRACK_MUSHROOM = Tracks::MUSHROOM
 
+  annotation SoupTrackFlag
+  end
+
   class GameState
-    # Persistent Soup Track Progress Flags
-    property has_beef : Bool
-    property has_chicken : Bool
-    property has_veggie : Bool
-    property has_mushroom : Bool
+    # Persistent Soup Track Progress Flags (reflected at compile time via `@[SoupTrackFlag]`)
+    @[SoupTrackFlag("beef")]
+    property has_beef : Bool = false
+
+    @[SoupTrackFlag("chicken")]
+    property has_chicken : Bool = false
+
+    @[SoupTrackFlag("veggie")]
+    property has_veggie : Bool = false
+
+    @[SoupTrackFlag("mushroom")]
+    property has_mushroom : Bool = false
 
     # Active Room & Transition Request (`Rooms::NONE` = stay, `0..31` = transition via Loading Screen)
     property current_room : Int32
@@ -80,6 +90,29 @@ module SoloOasis
     def mushroom_unlocked? : Bool
       @has_beef && @has_chicken && @has_veggie
     end
+
+    macro emit_track_progress_helpers!
+      def completed_track_count : Int32
+        count = 0
+        {% for iv in @type.instance_vars %}
+          {% if iv.annotation(SoupTrackFlag) %}
+            count += 1 if @{{ iv.name.id }}
+          {% end %}
+        {% end %}
+        count
+      end
+
+      def reset_progress! : Nil
+        {% for iv in @type.instance_vars %}
+          {% if iv.annotation(SoupTrackFlag) && iv.has_default_value? %}
+            @{{ iv.name.id }} = {{ iv.default_value }}
+          {% end %}
+        {% end %}
+        nil
+      end
+    end
+
+    emit_track_progress_helpers!
 
     # Exact sequential room progression matching all 32 `soupjam_2026` `.tscn` `next_room` links:
     # - Beef (`FIRST_BEEF..FINAL_BEEF`) -> `STARTING_ROOM`
